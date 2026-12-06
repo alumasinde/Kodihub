@@ -5,6 +5,10 @@
     "license": "proprietary",
     "require": {
         "php": ">=8.2",
+        "ext-curl": "*",
+        "ext-exif": "*",
+        "ext-fileinfo": "*",
+        "ext-gd": "*",
         "ext-pdo": "*",
         "ext-sodium": "*",
         "twig/twig": "^3.21",

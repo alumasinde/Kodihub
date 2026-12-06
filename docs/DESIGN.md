@@ -275,6 +275,7 @@ CREATE TABLE listing_statuses (
 | `renewal_answers` | vacant, taken |
 | `report_reasons` | taken, viewing_fee, fake_photos, wrong_price, scam |
 | `storage_drivers` | s3, mysql, local |
+| `upload_statuses` | pending, uploaded, processing, ready, failed |
 | `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
 
 In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` loads all lookup tables at most once per request and caches them in Redis (production, shared by all servers) or a JSON file (`LOOKUP_CACHE=file`, one server). Run `php bin/console lookups:clear` after editing a lookup table; `seed` does it automatically.
@@ -294,10 +295,11 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 | `listings` | public_id, building_id, category_id, status_id, floor, rent, deposit_months, water_deposit, power_deposit, agent_fee, viewing_fee, power_type_id, has_three_phase, frontage_m, description, posted_by, last_verified_at, field_verified_at |
 | `listing_photos` | listing_id, storage_driver_id, storage_key, mime, bytes, width, height, phash, gps_lat, gps_lng, taken_at, sort_order |
 | `files` | key (PK), mime, bytes, `data LONGBLOB` (MySQL storage driver only) |
-| `upload_sessions` | public_id, user_id, incoming_key, expires_at, completed_at |
+| `upload_sessions` | public_id, user_id (or session_hash before sign-in, local only), incoming_key, storage_driver_id, status_id, expires_at; results: result_key, thumb_key, width, height, phash, gps_lat, gps_lng, taken_at, failed_reason, attached_at |
 | `renewals` | listing_id, channel_id, token_hash, sent_at, answered_at, answer_id |
 | `notification_templates` | code, channel_id, locale (en, sw), body, provider_template_name, is_active |
-| `notifications` | user_id or phone_e164/email, channel_id, template_id, status_id, provider_ref (unique), cost, fallback_of_id, queued_at, sent_at, delivered_at, failed_reason |
+| `notifications` | user_id or phone_e164/email, channel_id, template_id, template_code, status_id, provider_ref (unique), cost, fallback_of_id, queued_at, sent_at, delivered_at, failed_reason |
+| `notification_suppressions` | channel_id, recipient (phone or email), reason (stop, bounce), created_at; unique per channel + recipient |
 | `inbound_messages` | channel_id, sender, body, provider_ref (unique), matched_renewal_id, received_at |
 | `contact_preferences` | user_id, preferred_channel_id, whatsapp_opt_in_at, quiet_hours_opt_out |
 | `reports` | listing_id, reason_id, visitor_hash, note, created_at, resolved_at, resolved_by |
@@ -354,19 +356,26 @@ S3_BUCKET=  S3_REGION=af-south-1  S3_KEY=  S3_SECRET=  S3_CDN_URL=
    - read GPS from EXIF (for Field verified), then strip all EXIF
    - re-encode with GD to WebP at 1280 px and a 320 px thumbnail (destroys any hidden payload)
    - perceptual hash for duplicate detection
-   - write to listings/{public_id}/…, delete the incoming/ file
+   - write to photos/{upload public_id}.webp and …_thumb.webp, delete the incoming/ file
+5. Listing (M11) copies the result into listing_photos and sets attached_at
 ```
 
-### Upload flow with MySQL
+Upload statuses: `pending` (signed) → `uploaded` → `processing` → `ready` | `failed`. Every step is idempotent: a double-click on complete or a re-run of the job changes nothing. Another owner's upload answers 404, exactly like a missing one.
 
-The file goes through PHP into a temp file and runs the same checks and re-encoding. The bytes are stored in `files.data` and served by a controller with `nosniff` and caching headers.
+### Upload flow with MySQL or local disk
+
+Same four steps; step 2 is `POST /uploads/{id}/file` (multipart, CSRF header) instead of S3. PHP checks size, real type and dimensions in the request, stores the file under `incoming/`, and the worker re-encodes it exactly as above. `GET /files/{key}` serves only `photos/…webp` keys (never `incoming/`), with `nosniff`, `Cache-Control: immutable` and an ETag. `bin/console storage:move mysql local` (or back) moves processed photos and updates their driver.
+
+Until Accounts (M9), `UPLOADS_ALLOW_ANONYMOUS=true` lets a local browser session own an upload (stored as a keyed hash of the session id). It is ignored in production, where uploads need a signed-in user.
 
 ### Upload rules
 
 - Random file keys only; the user's filename is never used.
 - Private bucket. Processed photos are served through a CDN.
 - Lifecycle rule: delete `incoming/*` after 1 day.
-- The IAM user can only access `incoming/*` and `listings/*`.
+- The IAM user can only access `incoming/*` and `photos/*`.
+- At most 20 open (unattached) uploads per owner per day. `uploads:prune` (daily cron) deletes abandoned and rejected uploads and processed photos not attached to a listing within 2 days.
+- Rejected files are written to `audit_logs` (`upload.rejected`).
 
 ---
 
@@ -490,10 +499,13 @@ $this->notifications->send($user, 'renewal_check', ['unit' => $listing->label()]
 - **Every send goes through the queue.** Controllers and services never call a gateway directly.
 - **Channel choice:** the user's `contact_preferences`, otherwise SMS. Login codes always go by SMS.
 - **Fallback:** if WhatsApp is not delivered within ~15 minutes, an SMS is sent and linked through `fallback_of_id`.
-- **Templates:** stored in `notification_templates` per channel and locale (English, Swahili). WhatsApp templates must be approved by Meta first and use the utility category.
+- **Templates:** stored in `notification_templates` per channel and locale (English, Swahili); an active row overrides the default English copy in `config/messages.php`, and a missing locale falls back to English. WhatsApp templates must be approved by Meta first and use the utility category.
 - **Quiet hours:** no messages between 21:00 and 07:00 (Nairobi time), except login codes. Messages wait until 07:00.
 - **Per-recipient cap:** at most 5 non-login messages per day.
-- **Opt-out:** STOP on any channel is honoured immediately and recorded in `consents`. Opted-out recipients get status `suppressed`.
+- **Opt-out:** STOP (also STOPALL, UNSUBSCRIBE, ACHA) on any channel is honoured immediately: the number goes into `notification_suppressions`, any `consents` of its owner are withdrawn, and an opt-out confirmation is sent. START (or ANZA) reverses it. Opted-out recipients get status `suppressed`; the check runs again just before sending.
+- **Critical messages** (login codes, opt-out/opt-in confirmations) skip quiet hours, the cap and opt-outs. Each template has a policy in `config/notifications.php`; unknown template codes are refused.
+- **Secrets in the queue:** the rendered body is sealed (libsodium, key from `APP_KEY`) inside the job payload, so login codes are never stored in plain text. Stale login codes (older than 5 minutes) are dropped, not sent.
+- **Length:** a message may be at most 3 SMS parts (GSM-7 160/153, UCS-2 70/67).
 - **Cost tracking:** provider cost is stored per message for monthly reports.
 
 ### Inbound replies
@@ -556,14 +568,15 @@ POST /l/{public_id}/reveal      Returns phone + logs lead (rate limited)
 GET  /api/listings?bbox=&kind=&category=&max_move_in=&direct=&free_viewing=
 GET  /login · POST /login/code · POST /login/verify · POST /logout
 GET  /my/buildings · /my/listings · /my/listings/new
-POST /uploads/sign · POST /uploads/complete
+POST /uploads/sign · POST /uploads/{id}/file (local/MySQL) · POST /uploads/complete · GET /uploads/{id}
 GET  /r/{token} · POST /r/{token}
 POST /hooks/sms/inbound         Africa's Talking replies (allowed IPs + secret)
 POST /hooks/sms/delivery        Africa's Talking delivery reports
 GET  /hooks/whatsapp            Meta webhook verification (Phase 2)
 POST /hooks/whatsapp            Meta replies + statuses, X-Hub-Signature-256 checked (Phase 2)
 POST /hooks/ses                 SES bounces/complaints via SNS, signature checked
-GET  /files/{key}               MySQL storage driver only
+GET  /files/{key}               Processed photos, local and MySQL drivers (S3 uses the CDN)
+GET  /dev/upload                Upload test page (not registered in production)
 GET  /field/…                   Field team (staff + TOTP)
 GET  /admin/…                   Admin and moderation (staff + TOTP)
 ```

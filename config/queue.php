@@ -23,5 +23,8 @@ return [
     // Only names listed here can be queued or run: payloads never name a PHP class.
     'jobs' => [
         'system.heartbeat' => ['handler' => 'job.system.heartbeat', 'max_attempts' => 1],
+        'notification.send' => ['handler' => 'job.notification.send', 'max_attempts' => 5],
+        'notification.inbound' => ['handler' => 'job.notification.inbound'],
+        'photo.process' => ['handler' => 'job.photo.process'],
     ],
 ];

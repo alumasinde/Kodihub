@@ -25,4 +25,14 @@ final class SystemController
     {
         return Response::html($this->view->render('pages/home.twig'));
     }
+
+    /**
+     * GET /dev/upload: a page to try the upload flow by hand. The route exists only outside production.
+     *
+     * @param array<string, string> $vars
+     */
+    public function devUpload(Request $request, array $vars): Response
+    {
+        return Response::html($this->view->render('dev/upload.twig'))->withHeader('Cache-Control', 'no-store');
+    }
 }

@@ -12,6 +12,7 @@ use App\Core\Kernel;
 use App\Core\Security\Csrf;
 use App\Core\Security\FileRateStore;
 use App\Core\Security\Hasher;
+use App\Core\Security\SecretBox;
 use App\Core\Security\RateLimit;
 use App\Core\Security\RateStore;
 use App\Core\Security\RedisRateStore;
@@ -21,6 +22,34 @@ use App\Core\Security\Turnstile;
 use App\Core\SystemController;
 use App\Core\View;
 use App\Shared\Audit\AuditLogger;
+use App\Shared\Http\CurlHttpClient;
+use App\Shared\Http\HttpClient;
+use App\Shared\Notifications\Channels\SmsChannel;
+use App\Shared\Notifications\Gateways\AfricasTalkingGateway;
+use App\Shared\Notifications\Gateways\LogGateway;
+use App\Shared\Notifications\Gateways\SmsGateway;
+use App\Shared\Notifications\Http\SmsWebhookController;
+use App\Shared\Notifications\Http\WebhookGuard;
+use App\Shared\Notifications\InboundSmsService;
+use App\Shared\Notifications\Jobs\RouteInboundJob;
+use App\Shared\Notifications\Jobs\SendNotificationJob;
+use App\Shared\Notifications\NotificationPolicy;
+use App\Shared\Notifications\NotificationRepository;
+use App\Shared\Notifications\NotificationService;
+use App\Shared\Notifications\QuietHours;
+use App\Shared\Notifications\SmsKeywords;
+use App\Shared\Notifications\TemplateRenderer;
+use App\Shared\Notifications\TemplateRepository;
+use App\Shared\Storage\Http\FileController;
+use App\Shared\Storage\Http\UploadController;
+use App\Shared\Storage\Image\ImageProcessor;
+use App\Shared\Storage\Jobs\ProcessPhotoJob;
+use App\Shared\Storage\LocalStorage;
+use App\Shared\Storage\MysqlStorage;
+use App\Shared\Storage\Storage;
+use App\Shared\Storage\StorageManager;
+use App\Shared\Storage\Uploads\UploadRepository;
+use App\Shared\Storage\Uploads\UploadService;
 use App\Shared\Queue\JobRegistry;
 use App\Shared\Queue\JobRepository;
 use App\Shared\Queue\Jobs\HeartbeatJob;
@@ -173,6 +202,240 @@ return [
 
         return new HeartbeatJob($c->get('audit'), $clock);
     },
+
+    // ---- Notifications (design §9) ------------------------------------------------------
+
+    'secretbox' => static fn (Container $c): SecretBox => new SecretBox($c->get('config')->string('app.key')),
+
+    'http.client' => static fn (): HttpClient => new CurlHttpClient(),
+
+    // SMS_GATEWAY=log writes var/notifications.log; it is refused in production so codes never end up in a file.
+    'sms.gateway' => static function (Container $c): SmsGateway {
+        $config = $c->get('config');
+        $gateway = $config->string('notifications.sms_gateway', 'log');
+
+        if ($gateway === 'africastalking') {
+            return new AfricasTalkingGateway(
+                $c->get('http.client'),
+                $config->string('notifications.africastalking.username'),
+                $config->string('notifications.africastalking.api_key'),
+                $config->string('notifications.africastalking.sender_id'),
+            );
+        }
+        if ($gateway !== 'log') {
+            throw new RuntimeException("Unknown SMS_GATEWAY '{$gateway}' (log | africastalking).");
+        }
+        if ($config->string('app.env') === 'production') {
+            throw new RuntimeException('SMS_GATEWAY=log is not allowed in production.');
+        }
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new LogGateway($config->string('notifications.log_file'), $clock);
+    },
+
+    'notifications.repository' => static function (Container $c): NotificationRepository {
+        return new NotificationRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('lookups'));
+    },
+
+    'notifications.policy' => static function (Container $c): NotificationPolicy {
+        /** @var array<string, array{critical?: bool, queue?: string, ttl?: int}> $templates */
+        $templates = $c->get('config')->get('notifications.templates', []);
+
+        return new NotificationPolicy($templates);
+    },
+
+    'notifications.keywords' => static fn (Container $c): SmsKeywords => new SmsKeywords($c->get('config')->string('app.sms.keyword')),
+
+    'notifications' => static function (Container $c): NotificationService {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        /** @var array<string, string> $messages */
+        $messages = $config->section('messages');
+
+        $templates = new TemplateRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $messages);
+
+        return new NotificationService(
+            $c->get('notifications.repository'),
+            new TemplateRenderer($templates, ['app.name' => $config->string('app.name', 'KodiHub')]),
+            $c->get('notifications.policy'),
+            new QuietHours($config->int('notifications.quiet_hours.start', 21), $config->int('notifications.quiet_hours.end', 7)),
+            $c->get('queue'),
+            $c->get('secretbox'),
+            $clock,
+            $config->int('notifications.daily_cap', 5),
+            $config->int('notifications.sms_max_segments', 3),
+        );
+    },
+
+    'notifications.inbound' => static function (Container $c): InboundSmsService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new InboundSmsService(
+            $c->get('notifications.repository'),
+            $c->get('notifications'),
+            $c->get('notifications.keywords'),
+            $c->get('queue'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    // Modules that answer replies (Renewals in M13) add their router here.
+    'notifications.routers' => static fn (): array => [],
+
+    'job.notification.send' => static function (Container $c): SendNotificationJob {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new SendNotificationJob(
+            $c->get('notifications.repository'),
+            $c->get('notifications.policy'),
+            ['sms' => new SmsChannel($c->get('sms.gateway'))],
+            $c->get('secretbox'),
+            $clock,
+            $c->get('config')->int('queue.jobs.notification.send.max_attempts', 5),
+        );
+    },
+
+    'job.notification.inbound' => static function (Container $c): RouteInboundJob {
+        /** @var list<\App\Shared\Notifications\InboundRouter> $routers */
+        $routers = $c->get('notifications.routers');
+
+        return new RouteInboundJob(
+            $c->get('notifications.repository'),
+            $c->get('notifications'),
+            $c->get('notifications.keywords'),
+            $routers,
+        );
+    },
+
+    'webhook.guard' => static function (Container $c): WebhookGuard {
+        $config = $c->get('config');
+        /** @var list<string> $ips */
+        $ips = $config->get('security.webhooks.allowed_ips', []);
+
+        return new WebhookGuard($ips, $config->string('security.webhooks.secret'), $config->string('app.env'));
+    },
+
+    'controller.sms_webhook' => static function (Container $c): SmsWebhookController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new SmsWebhookController(
+            $c->get('webhook.guard'),
+            $c->get('notifications.inbound'),
+            $c->get('notifications.repository'),
+            $clock,
+        );
+    },
+
+    // ---- Storage and uploads (design §7) -------------------------------------------------
+
+    // Every driver stays reachable: each file remembers the driver it was written to.
+    // S3 is not built yet: STORAGE_DRIVER=s3 is refused when storage is first used.
+    'storage.manager' => static function (Container $c): StorageManager {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $default = $config->string('storage.driver', 'local');
+
+        $factories = [
+            'local' => static fn (): Storage => new LocalStorage($config->string('storage.local.path')),
+            'mysql' => static fn (): Storage => new MysqlStorage(static function () use ($c): PDO {
+                $db = $c->get('db');
+                assert($db instanceof PDO);
+
+                return $db;
+            }, $clock),
+        ];
+        // Default first, so /files/{key} looks there first.
+        if (isset($factories[$default])) {
+            $factories = [$default => $factories[$default]] + $factories;
+        }
+
+        return new StorageManager($factories, $default);
+    },
+
+    'storage' => static function (Container $c): Storage {
+        $manager = $c->get('storage.manager');
+        assert($manager instanceof StorageManager);
+
+        return $manager->default();
+    },
+
+    'image.processor' => static function (Container $c): ImageProcessor {
+        $config = $c->get('config');
+        /** @var list<string> $mimes */
+        $mimes = $config->get('storage.upload.mimes', ['image/jpeg', 'image/png', 'image/webp']);
+
+        return new ImageProcessor(
+            $config->int('storage.upload.max_bytes', 8388608),
+            $mimes,
+            $config->int('storage.upload.max_megapixels', 40),
+            $config->int('storage.upload.max_side', 1280),
+            $config->int('storage.upload.thumb_side', 320),
+            $config->int('storage.upload.webp_quality', 80),
+        );
+    },
+
+    'uploads.repository' => static function (Container $c): UploadRepository {
+        return new UploadRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('lookups'));
+    },
+
+    'uploads' => static function (Container $c): UploadService {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new UploadService(
+            $c->get('uploads.repository'),
+            $c->get('storage.manager'),
+            $c->get('image.processor'),
+            $c->get('queue'),
+            $c->get('audit'),
+            $c->get('public_id'),
+            $clock,
+            $config->int('storage.upload.ttl', 300),
+            $config->int('storage.upload.max_open', 20),
+        );
+    },
+
+    'job.photo.process' => static fn (Container $c): ProcessPhotoJob => new ProcessPhotoJob($c->get('uploads')),
+
+    'controller.uploads' => static function (Container $c): UploadController {
+        $config = $c->get('config');
+        /** @var list<string> $mimes */
+        $mimes = $config->get('storage.upload.mimes', []);
+
+        return new UploadController(
+            $c->get('uploads'),
+            $c->get('hasher'),
+            $config->int('storage.upload.max_bytes', 8388608),
+            $mimes,
+            // Anonymous uploads are a development aid only; production always needs a signed-in user.
+            $config->bool('storage.upload.allow_anonymous') && $config->string('app.env') !== 'production',
+        );
+    },
+
+    'controller.files' => static fn (Container $c): FileController => new FileController($c->get('storage.manager')),
 
     'lookups.cache' => static function (Container $c): LookupCache {
         $config = $c->get('config');

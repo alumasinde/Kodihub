@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-// SMS and WhatsApp copy. Placeholders in {curly}; {app.name} comes from config.
+// Default SMS copy (English). A matching active row in notification_templates overrides it.
+// Placeholders in {curly}; {app.name} comes from config. Every code needs a policy in config/notifications.php.
 return [
     'login_code' => '{app.name}: your login code is {code}. It expires in 5 minutes.',
     'consent' => '{app.name}: {agent} added you as caretaker for {building}. Reply YES to manage it and get vacancy checks, or STOP to opt out.',
@@ -10,4 +11,6 @@ return [
     'dispute_check' => '{app.name}: renters say the {unit} is taken. Reply 1 if it is still vacant, 2 if taken.',
     'help' => '{app.name}: reply 1 = still vacant, 2 = taken, STOP = no more messages.',
     'opt_out' => '{app.name}: you are opted out. Reply START to opt back in.',
+    'opt_in' => '{app.name}: you will get messages again. Reply STOP to opt out.',
+    'test' => '{app.name}: test message. Delivery works.',
 ];

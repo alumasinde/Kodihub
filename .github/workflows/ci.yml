@@ -60,7 +60,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: redis, gd, sodium, pdo_mysql
+          extensions: redis, gd, exif, fileinfo, curl, sodium, pdo_mysql
           coverage: none
 
       - uses: ramsey/composer-install@v3

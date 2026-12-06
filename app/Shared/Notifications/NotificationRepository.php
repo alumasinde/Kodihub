@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Shared\Notifications;
+
+use App\Shared\Lookups\LookupService;
+use App\Shared\Lookups\LookupTable;
+use App\Shared\Support\Time;
+use App\Shared\Support\Transactional;
+use Closure;
+use DateTimeImmutable;
+use PDO;
+
+/**
+ * notifications, notification_suppressions and inbound_messages.
+ * Status changes are conditional (WHERE status_id = expected) so a retried job or a late
+ * delivery report can never move a message backwards.
+ */
+final class NotificationRepository
+{
+    use Transactional;
+
+    private const REASON_MAX = 255;
+
+    /** @param PDO|Closure(): PDO $db */
+    public function __construct(
+        private PDO|Closure $db,
+        private readonly LookupService $lookups,
+    ) {
+    }
+
+    public function insert(
+        ?int $userId,
+        string $phone,
+        string $channel,
+        ?int $templateId,
+        string $templateCode,
+        string $status,
+        ?string $reason,
+        DateTimeImmutable $now,
+    ): int {
+        $this->db()->prepare(
+            'INSERT INTO notifications
+                (user_id, phone_e164, channel_id, template_id, template_code, status_id, failed_reason, queued_at, created_at)
+             VALUES (:user_id, :phone, :channel_id, :template_id, :code, :status_id, :reason, :queued_at, :created_at)'
+        )->execute([
+            'user_id' => $userId,
+            'phone' => $phone,
+            'channel_id' => $this->channelId($channel),
+            'template_id' => $templateId,
+            'code' => $templateCode,
+            'status_id' => $this->statusId($status),
+            'reason' => $reason,
+            'queued_at' => Time::toDb($now),
+            'created_at' => Time::toDb($now),
+        ]);
+
+        return (int) $this->db()->lastInsertId();
+    }
+
+    /** @return array{id: int, user_id: int|null, phone: string, channel: string, template_code: string, status: string, provider_ref: string|null}|null */
+    public function find(int $id): ?array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT id, user_id, phone_e164, channel_id, template_code, status_id, provider_ref FROM notifications WHERE id = :id'
+        );
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $row['id'],
+            'user_id' => $row['user_id'] === null ? null : (int) $row['user_id'],
+            'phone' => (string) $row['phone_e164'],
+            'channel' => $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $row['channel_id']),
+            'template_code' => (string) $row['template_code'],
+            'status' => $this->lookups->code(LookupTable::NOTIFICATION_STATUSES, (int) $row['status_id']),
+            'provider_ref' => $row['provider_ref'] === null ? null : (string) $row['provider_ref'],
+        ];
+    }
+
+    /**
+     * Messages to a phone since $since that count toward the daily cap.
+     *
+     * @param list<string> $exemptCodes Critical template codes (login codes, opt-out replies).
+     */
+    public function countForCap(string $phone, DateTimeImmutable $since, array $exemptCodes): int
+    {
+        $params = [
+            'phone' => $phone,
+            'since' => Time::toDb($since),
+            'suppressed' => $this->statusId('suppressed'),
+        ];
+        $exempt = '';
+        foreach ($exemptCodes as $i => $code) {
+            $exempt .= ($exempt === '' ? '' : ', ') . ':x' . $i;
+            $params['x' . $i] = $code;
+        }
+
+        $stmt = $this->db()->prepare(
+            'SELECT COUNT(*) FROM notifications
+             WHERE phone_e164 = :phone AND queued_at > :since AND status_id <> :suppressed'
+            . ($exempt === '' ? '' : " AND template_code NOT IN ({$exempt})")
+        );
+        $stmt->execute($params);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function markSent(int $id, string $providerRef, ?string $cost, DateTimeImmutable $at): bool
+    {
+        return $this->transition($id, 'queued', 'sent', [
+            'provider_ref' => mb_substr($providerRef, 0, 120),
+            'cost' => $cost,
+            'sent_at' => Time::toDb($at),
+        ]);
+    }
+
+    /** queued -> failed or suppressed, with the reason. */
+    public function close(int $id, string $status, string $reason): bool
+    {
+        return $this->transition($id, 'queued', $status, ['failed_reason' => mb_substr($reason, 0, self::REASON_MAX)]);
+    }
+
+    /** A delivery report: sent -> delivered or failed. Unknown or already-final refs change nothing. */
+    public function recordDelivery(string $providerRef, bool $delivered, ?string $reason, DateTimeImmutable $at): bool
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE notifications SET status_id = :to_status, delivered_at = :delivered_at, failed_reason = :reason
+             WHERE provider_ref = :ref AND status_id = :from_status'
+        );
+        $stmt->execute([
+            'to_status' => $this->statusId($delivered ? 'delivered' : 'failed'),
+            'delivered_at' => $delivered ? Time::toDb($at) : null,
+            'reason' => $delivered ? null : mb_substr($reason ?? 'Not delivered', 0, self::REASON_MAX),
+            'ref' => $providerRef,
+            'from_status' => $this->statusId('sent'),
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    public function isSuppressed(string $channel, string $recipient): bool
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT 1 FROM notification_suppressions WHERE channel_id = :channel_id AND recipient = :recipient'
+        );
+        $stmt->execute(['channel_id' => $this->channelId($channel), 'recipient' => $recipient]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    public function suppress(string $channel, string $recipient, string $reason, DateTimeImmutable $at): void
+    {
+        $this->db()->prepare(
+            'INSERT INTO notification_suppressions (channel_id, recipient, reason, created_at)
+             VALUES (:channel_id, :recipient, :reason, :at)
+             ON DUPLICATE KEY UPDATE reason = VALUES(reason)'
+        )->execute([
+            'channel_id' => $this->channelId($channel),
+            'recipient' => $recipient,
+            'reason' => $reason,
+            'at' => Time::toDb($at),
+        ]);
+    }
+
+    public function unsuppress(string $channel, string $recipient): void
+    {
+        $this->db()->prepare('DELETE FROM notification_suppressions WHERE channel_id = :channel_id AND recipient = :recipient')
+            ->execute(['channel_id' => $this->channelId($channel), 'recipient' => $recipient]);
+    }
+
+    /** STOP also withdraws any consent the phone's owner gave on that channel (design §9). */
+    public function withdrawConsents(string $phone, string $channel, DateTimeImmutable $at): int
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE consents c JOIN users u ON u.id = c.user_id
+             SET c.withdrawn_at = :at
+             WHERE u.phone_e164 = :phone AND c.channel_id = :channel_id AND c.withdrawn_at IS NULL'
+        );
+        $stmt->execute(['at' => Time::toDb($at), 'phone' => $phone, 'channel_id' => $this->channelId($channel)]);
+
+        return $stmt->rowCount();
+    }
+
+    /** @return int|null The new row id, or null when this provider_ref was already stored (a redelivery). */
+    public function insertInbound(string $channel, string $sender, string $body, string $providerRef, DateTimeImmutable $receivedAt, DateTimeImmutable $now): ?int
+    {
+        $stmt = $this->db()->prepare(
+            'INSERT INTO inbound_messages (channel_id, sender, body, provider_ref, received_at, created_at)
+             VALUES (:channel_id, :sender, :body, :ref, :received_at, :created_at)
+             ON DUPLICATE KEY UPDATE id = id'
+        );
+        $stmt->execute([
+            'channel_id' => $this->channelId($channel),
+            'sender' => $sender,
+            'body' => $body,
+            'ref' => $providerRef,
+            'received_at' => Time::toDb($receivedAt),
+            'created_at' => Time::toDb($now),
+        ]);
+
+        // MySQL and MariaDB report 1 for an insert and 0 for an untouched duplicate.
+        return $stmt->rowCount() === 1 ? (int) $this->db()->lastInsertId() : null;
+    }
+
+    /** @return array{id: int, channel: string, sender: string, body: string}|null */
+    public function findInbound(int $id): ?array
+    {
+        $stmt = $this->db()->prepare('SELECT id, channel_id, sender, body FROM inbound_messages WHERE id = :id');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $row['id'],
+            'channel' => $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $row['channel_id']),
+            'sender' => (string) $row['sender'],
+            'body' => (string) $row['body'],
+        ];
+    }
+
+    /** @param array<string, string|null> $fields */
+    private function transition(int $id, string $from, string $to, array $fields): bool
+    {
+        $set = 'status_id = :to_status';
+        foreach (array_keys($fields) as $column) {
+            $set .= ", {$column} = :{$column}";
+        }
+
+        $stmt = $this->db()->prepare("UPDATE notifications SET {$set} WHERE id = :id AND status_id = :from_status");
+        $stmt->execute($fields + [
+            'to_status' => $this->statusId($to),
+            'from_status' => $this->statusId($from),
+            'id' => $id,
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    private function statusId(string $code): int
+    {
+        return $this->lookups->id(LookupTable::NOTIFICATION_STATUSES, $code);
+    }
+
+    private function channelId(string $code): int
+    {
+        return $this->lookups->id(LookupTable::NOTIFICATION_CHANNELS, $code);
+    }
+
+    private function db(): PDO
+    {
+        if ($this->db instanceof Closure) {
+            $this->db = ($this->db)();
+        }
+
+        return $this->db;
+    }
+}

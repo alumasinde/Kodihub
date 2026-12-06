@@ -61,6 +61,14 @@ return [
         'upload' => [
             ['limit' => 30, 'window' => 3600, 'scope' => 'user'],
         ],
+        // Each photo is three requests (sign, file, complete) plus status polls.
+        'upload.step' => [
+            ['limit' => 120, 'window' => 3600, 'scope' => 'user'],
+        ],
+        // Provider callbacks come from a few IPs in bursts.
+        'hooks' => [
+            ['limit' => 600, 'window' => 60, 'scope' => 'ip'],
+        ],
     ],
     'webhooks' => [
         'allowed_ips' => $csv('WEBHOOK_ALLOWED_IPS', '127.0.0.1'),

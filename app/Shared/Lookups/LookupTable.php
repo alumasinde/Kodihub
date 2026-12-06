@@ -26,6 +26,7 @@ final class LookupTable
     public const RENEWAL_ANSWERS = 'renewal_answers';
     public const REPORT_REASONS = 'report_reasons';
     public const STORAGE_DRIVERS = 'storage_drivers';
+    public const UPLOAD_STATUSES = 'upload_statuses';
     public const ROLES = 'roles';
     public const PERMISSIONS = 'permissions';
 
@@ -44,6 +45,7 @@ final class LookupTable
         self::RENEWAL_ANSWERS,
         self::REPORT_REASONS,
         self::STORAGE_DRIVERS,
+        self::UPLOAD_STATUSES,
         self::ROLES,
         self::PERMISSIONS,
     ];

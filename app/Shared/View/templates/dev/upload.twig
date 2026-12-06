@@ -1,0 +1,19 @@
+{% extends 'base.twig' %}
+
+{% block title %}Upload test · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <h1>Photo upload test</h1>
+    <p>Development only. The photo is checked, stripped of EXIF and re-encoded to WebP by the queue worker,
+        so run <code>php bin/console queue:work</code> alongside.</p>
+
+    <form data-photo-upload>
+        {{ csrf_field() }}
+        <input type="file" accept="image/jpeg,image/png,image/webp">
+        <progress max="100" value="0"></progress>
+        <div data-result aria-live="polite"></div>
+    </form>
+</main>
+<script type="module" src="/assets/js/upload.js"></script>
+{% endblock %}

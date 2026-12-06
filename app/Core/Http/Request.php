@@ -18,6 +18,7 @@ final class Request
      * @param array<string, string> $cookies
      * @param array<string, string> $server
      * @param ArrayObject<string, mixed>|null $attributes
+     * @param array<string, UploadedFile> $files
      */
     public function __construct(
         public readonly string $method,
@@ -28,6 +29,7 @@ final class Request
         public readonly array $cookies = [],
         public readonly array $server = [],
         ?ArrayObject $attributes = null,
+        public readonly array $files = [],
     ) {
         $this->attributes = $attributes ?? new ArrayObject();
     }
@@ -57,7 +59,13 @@ final class Request
             headers: $headers,
             cookies: $_COOKIE,
             server: $_SERVER,
+            files: UploadedFile::fromGlobals($_FILES),
         );
+    }
+
+    public function file(string $field): ?UploadedFile
+    {
+        return $this->files[$field] ?? null;
     }
 
     public function header(string $name): ?string
