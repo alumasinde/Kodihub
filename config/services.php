@@ -20,6 +20,15 @@ use App\Core\Security\TrustedProxy;
 use App\Core\Security\Turnstile;
 use App\Core\SystemController;
 use App\Core\View;
+use App\Shared\Lookups\FileLookupCache;
+use App\Shared\Lookups\LookupCache;
+use App\Shared\Lookups\LookupRepository;
+use App\Shared\Lookups\LookupService;
+use App\Shared\Lookups\RedisLookupCache;
+use App\Shared\Support\Clock;
+use App\Shared\Support\Geo\SpatialSql;
+use App\Shared\Support\PublicId;
+use App\Shared\Support\SystemClock;
 use Twig\Environment;
 use Twig\TwigFunction;
 
@@ -72,7 +81,65 @@ return [
             return is_string($nonce) ? $nonce : '';
         }));
 
+        // Form options and labels from lookup tables: {% for w in lookups('water_sources') %}.
+        $twig->addFunction(new TwigFunction('lookups', static function (string $table) use ($c): array {
+            $lookups = $c->get('lookups');
+            assert($lookups instanceof LookupService);
+
+            return $lookups->rows($table);
+        }));
+        $twig->addFunction(new TwigFunction('lookup_label', static function (string $table, string $code) use ($c): string {
+            $lookups = $c->get('lookups');
+            assert($lookups instanceof LookupService);
+
+            return $lookups->find($table, $code)->label ?? $code;
+        }));
+
         return $twig;
+    },
+
+    'clock' => static fn (): Clock => new SystemClock(),
+
+    'public_id' => static function (Container $c): PublicId {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new PublicId($clock);
+    },
+
+    // Engine-aware spatial SQL; reads the server version from the open connection.
+    'spatial' => static function (Container $c): SpatialSql {
+        $db = $c->get('db');
+        assert($db instanceof PDO);
+
+        return SpatialSql::detect($db);
+    },
+
+    'lookups.cache' => static function (Container $c): LookupCache {
+        $config = $c->get('config');
+
+        if ($config->string('lookups.cache', 'file') === 'redis') {
+            return new RedisLookupCache($c->get('redis'));
+        }
+
+        return new FileLookupCache($config->string('lookups.file'));
+    },
+
+    // The database connection opens only on a cache miss.
+    'lookups' => static function (Container $c): LookupService {
+        $cache = $c->get('lookups.cache');
+        assert($cache instanceof LookupCache);
+
+        return new LookupService(
+            new LookupRepository(static function () use ($c): PDO {
+                $db = $c->get('db');
+                assert($db instanceof PDO);
+
+                return $db;
+            }),
+            $cache,
+            $c->get('config')->int('lookups.ttl', 3600),
+        );
     },
 
     'hasher' => static fn (Container $c): Hasher => new Hasher($c->get('config')->string('app.key')),

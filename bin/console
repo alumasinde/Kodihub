@@ -6,6 +6,7 @@ declare(strict_types=1);
 use App\Core\Database;
 use App\Core\Kernel;
 use App\Core\Migrator;
+use App\Shared\Lookups\LookupService;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -22,6 +23,7 @@ $commands = [
     'migrate:status'   => 'Show applied and pending migrations',
     'migrate:rollback' => 'Roll back the last batch (optionally N batches)',
     'seed'             => 'Fill lookup tables from database/seeds',
+    'lookups:clear'    => 'Drop cached lookup tables (run after editing one)',
     'queue:work'       => 'Run the queue worker (M6)',
     'reminders:send'   => 'Send due renewal reminders (M13)',
     'storage:move'     => 'Copy files between storage drivers (M8)',
@@ -37,6 +39,7 @@ $exit = match (true) {
     $command === 'migrate:status' => cmd_migrate_status($kernel),
     $command === 'migrate:rollback' => cmd_migrate_rollback($kernel, (int) ($argv[2] ?? 1)),
     $command === 'seed' => cmd_seed($kernel),
+    $command === 'lookups:clear' => cmd_lookups_clear($kernel),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -153,6 +156,22 @@ function cmd_seed(Kernel $kernel): int
     }
 
     echo "Seeding done.\n";
+
+    // Seeds change lookup tables, so cached copies are now stale.
+    return cmd_lookups_clear($kernel);
+}
+
+function cmd_lookups_clear(Kernel $kernel): int
+{
+    $lookups = $kernel->container()->get('lookups');
+    if (!$lookups instanceof LookupService) {
+        fwrite(STDERR, "Lookup service is not registered.\n");
+
+        return 1;
+    }
+
+    $lookups->flush();
+    echo "Lookup cache cleared.\n";
 
     return 0;
 }

@@ -7,3 +7,6 @@
 composer.phar
 Thumbs.db
 .DS_Store
+/var/ratelimit/
+/var/sessions/
+.phpunit.result.cache

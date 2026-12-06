@@ -277,7 +277,7 @@ CREATE TABLE listing_statuses (
 | `storage_drivers` | s3, mysql, local |
 | `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
 
-In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` caches all lookup tables in APCu/Redis.
+In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` loads all lookup tables at most once per request and caches them in Redis (production, shared by all servers) or a JSON file (`LOOKUP_CACHE=file`, one server). Run `php bin/console lookups:clear` after editing a lookup table; `seed` does it automatically.
 
 ### Core tables
 
