@@ -21,10 +21,12 @@ abstract class DatabaseTestCase extends TestCase
 
     protected function db(): PDO
     {
-        if (self::$db !== null) {
-            return self::$db;
-        }
+        return self::$db ??= $this->connect();
+    }
 
+    /** A separate connection, e.g. a second worker. */
+    protected function connect(): PDO
+    {
         Dotenv::createImmutable(dirname(__DIR__, 2))->safeLoad();
 
         try {
@@ -40,6 +42,6 @@ abstract class DatabaseTestCase extends TestCase
             self::markTestSkipped('No migrated database: ' . $e->getMessage());
         }
 
-        return self::$db = $db;
+        return $db;
     }
 }

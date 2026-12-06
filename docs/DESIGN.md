@@ -305,7 +305,8 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 | `lead_events` | listing_id, channel_id, visitor_hash, created_at |
 | `alert_subscribers` | **first_name, last_name**, phone_e164, consent_id |
 | `alerts` | subscriber_id, bbox, kind_id, category_id, max_move_in |
-| `jobs` | queue, payload JSON, attempts, available_at, reserved_at |
+| `jobs` | queue, payload JSON (job name + plain data, never a class name), attempts, available_at, reserved_at |
+| `failed_jobs` | queue, job, payload, attempts, error, failed_at (`queue:failed`, `queue:retry`) |
 | `audit_logs` | actor_user_id, action, entity_type, entity_id, ip_hash, user_agent, changes JSON, created_at (append-only) |
 
 ### Key queries
@@ -610,3 +611,5 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 - [ ] Set up SPF, DKIM and DMARC for the email domain; request SES production access.
 - [ ] Create the MapTiler account and key (restricted to the production domain).
 - [ ] Put the domain behind Cloudflare.
+- [ ] RDS parameter group: `log_bin_trust_function_creators = 1`, so the migrator can create the audit triggers (migration `0044`) with binary logging on.
+- [ ] Run `php bin/console queue:work` under systemd with `Restart=always` (one unit per worker).

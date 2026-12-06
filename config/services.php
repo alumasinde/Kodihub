@@ -20,6 +20,11 @@ use App\Core\Security\TrustedProxy;
 use App\Core\Security\Turnstile;
 use App\Core\SystemController;
 use App\Core\View;
+use App\Shared\Audit\AuditLogger;
+use App\Shared\Queue\JobRegistry;
+use App\Shared\Queue\JobRepository;
+use App\Shared\Queue\Jobs\HeartbeatJob;
+use App\Shared\Queue\Queue;
 use App\Shared\Lookups\FileLookupCache;
 use App\Shared\Lookups\LookupCache;
 use App\Shared\Lookups\LookupRepository;
@@ -113,6 +118,60 @@ return [
         assert($db instanceof PDO);
 
         return SpatialSql::detect($db);
+    },
+
+    // Audit rows join the caller's transaction (same connection).
+    'audit' => static function (Container $c): AuditLogger {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AuditLogger(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $clock);
+    },
+
+    'queue.store' => static function (Container $c): JobRepository {
+        return new JobRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    // Allow-list of job names from config/queue.php; handlers are built on first use.
+    'queue.registry' => static function (Container $c): JobRegistry {
+        /** @var array<string, array{handler: string, max_attempts?: int}> $jobs */
+        $jobs = $c->get('config')->get('queue.jobs', []);
+
+        return new JobRegistry($jobs, static fn (string $id): mixed => $c->get($id));
+    },
+
+    'queue' => static function (Container $c): Queue {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        /** @var list<string> $queues */
+        $queues = $config->get('queue.queues', ['default']);
+
+        return new Queue(
+            $c->get('queue.store'),
+            $c->get('queue.registry'),
+            $clock,
+            $queues,
+            $config->string('queue.default_queue', 'default'),
+            $config->int('queue.max_payload_bytes', 65536),
+        );
+    },
+
+    'job.system.heartbeat' => static function (Container $c): HeartbeatJob {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new HeartbeatJob($c->get('audit'), $clock);
     },
 
     'lookups.cache' => static function (Container $c): LookupCache {

@@ -16,7 +16,7 @@ Each milestone depends only on the ones above it. Shared services come before th
 | M3 | Frontend base | `base.twig`, `app.css` tokens, components (card, badge, money, icon, toast, skeleton), vendored HTMX/Alpine/Leaflet, `icons.svg` | A page renders from `base.twig`, icons show from the sprite, vendor files load with no console errors | 🟢 |
 | M4 | Database | PDO factory, `bin/console migrate`, lookup tables + seeds, core table migrations | `migrate` builds the schema; seeds fill all lookup tables | 🟢 |
 | M5 | Lookups + Support | LookupService (cached), Phone (E.164), Clock, Geo, PublicId | `+254` numbers normalize; lookups resolve by `code` without repeated queries | 🟢 2026-12-06 · `php bin/console lookups:clear`, resolve once (fills `var/cache/lookups.json`), resolve again with `DB_PORT=1` → served from cache; integration tests pass on MariaDB 10.6 and MySQL 8.4 |
-| M6 | Queue + Audit | `jobs` table, `JobRepository`, `Worker`, `AuditLogger` | A queued job runs via `queue:work`; an audit row is written | ⚪ |
+| M6 | Queue + Audit | `jobs` table, `JobRepository`, `Worker`, `AuditLogger` | A queued job runs via `queue:work`; an audit row is written | 🟢 2026-12-06 · `queue:heartbeat` → `queue:work --stop-when-empty` ran the job and wrote a `system.heartbeat` audit row; an unknown job went to `queue:failed` with a `job.failed` audit row and `queue:retry` put it back; integration tests pass on MariaDB 10.6 and MySQL 8.4 |
 | M7 | Notifications | NotificationService, `notification_templates`, SmsChannel, `LogGateway` (dev) + Africa's Talking gateway, `/hooks/sms/inbound` | `send()` writes to `var/notifications.log` in dev; a curl POST to the inbound hook stores a row | ⚪ |
 | M8 | Storage | Local + MySQL drivers, `/uploads/sign` + `/uploads/complete`, ImageProcessor (type check, EXIF read then strip, WebP re-encode, phash) | An image uploads, re-encodes to WebP, serves from `/files/{key}`; EXIF is gone | ⚪ |
 | M9 | Accounts | users, roles/permissions, login codes, sessions, TOTP for staff, trust score | Full login round-trip using the code from the dev log; 5 wrong codes lock the phone | ⚪ |
@@ -35,6 +35,8 @@ Each milestone depends only on the ones above it. Shared services come before th
 - **M4 follow-up (fixed in M5):** `POINT` columns had no SRID, so MySQL 8 ignored the spatial index. Migration `0042_set_point_srid` sets SRID 4326 on both engines.
 - **Spatial SQL:** MySQL and MariaDB read SRID 4326 axes in opposite order. Build every spatial query through `App\Shared\Support\Geo\SpatialSql`; never hand-write `ST_GeomFromText`, `ST_X` or `ST_Y`.
 - **Integration tests** (`tests/Integration`) need a migrated, seeded database; they skip when none is reachable. CI migrates and seeds before PHPUnit.
+- **Queue:** only job names listed in `config/queue.php` can be queued or run; handlers must be idempotent. Workers exit after an hour or 128 MB by design: run them under systemd/supervisord with automatic restart, and stop them with SIGTERM so the current job finishes. Job timeouts and signals need `pcntl` (Linux); on Windows they are off.
+- **Audit:** `audit_logs` rejects UPDATE and DELETE via triggers (migration `0044`). Audit-writing tests run inside rolled-back transactions; running `queue:heartbeat` by hand leaves a real row, which is intended.
 
 ## Local development
 

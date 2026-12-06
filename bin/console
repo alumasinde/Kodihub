@@ -6,7 +6,15 @@ declare(strict_types=1);
 use App\Core\Database;
 use App\Core\Kernel;
 use App\Core\Migrator;
+use App\Shared\Audit\AuditLogger;
 use App\Shared\Lookups\LookupService;
+use App\Shared\Queue\JobRegistry;
+use App\Shared\Queue\JobRepository;
+use App\Shared\Queue\Queue;
+use App\Shared\Queue\Worker;
+use App\Shared\Queue\WorkerOptions;
+use App\Shared\Support\Clock;
+use App\Shared\Support\Time;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -24,7 +32,11 @@ $commands = [
     'migrate:rollback' => 'Roll back the last batch (optionally N batches)',
     'seed'             => 'Fill lookup tables from database/seeds',
     'lookups:clear'    => 'Drop cached lookup tables (run after editing one)',
-    'queue:work'       => 'Run the queue worker (M6)',
+    'queue:work'       => 'Run jobs [--queue=high,default] [--once] [--stop-when-empty] [--max-jobs=N] [--max-time=S] [--memory=MB] [--sleep=S]',
+    'queue:heartbeat'  => 'Queue a heartbeat job; a worker records it in audit_logs',
+    'queue:stats'      => 'Ready, delayed and reserved jobs per queue',
+    'queue:failed'     => 'List failed jobs, newest first',
+    'queue:retry'      => 'Put a failed job back on its queue: queue:retry <id|all>',
     'reminders:send'   => 'Send due renewal reminders (M13)',
     'storage:move'     => 'Copy files between storage drivers (M8)',
 ];
@@ -40,6 +52,11 @@ $exit = match (true) {
     $command === 'migrate:rollback' => cmd_migrate_rollback($kernel, (int) ($argv[2] ?? 1)),
     $command === 'seed' => cmd_seed($kernel),
     $command === 'lookups:clear' => cmd_lookups_clear($kernel),
+    $command === 'queue:work' => cmd_queue_work($kernel, array_slice($argv, 2)),
+    $command === 'queue:heartbeat' => cmd_queue_heartbeat($kernel),
+    $command === 'queue:stats' => cmd_queue_stats($kernel),
+    $command === 'queue:failed' => cmd_queue_failed($kernel),
+    $command === 'queue:retry' => cmd_queue_retry($kernel, (string) ($argv[2] ?? '')),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -174,6 +191,159 @@ function cmd_lookups_clear(Kernel $kernel): int
     echo "Lookup cache cleared.\n";
 
     return 0;
+}
+
+/**
+ * Reads --name=value or a bare --flag from the arguments.
+ *
+ * @param list<string> $args
+ */
+function option(array $args, string $name): ?string
+{
+    foreach ($args as $arg) {
+        if ($arg === "--{$name}") {
+            return '';
+        }
+        if (str_starts_with($arg, "--{$name}=")) {
+            return substr($arg, strlen($name) + 3);
+        }
+    }
+
+    return null;
+}
+
+/** @param list<string> $args */
+function int_option(array $args, string $name, int $default): int
+{
+    $value = option($args, $name);
+
+    return $value !== null && ctype_digit($value) ? (int) $value : $default;
+}
+
+/** @param list<string> $args */
+function cmd_queue_work(Kernel $kernel, array $args): int
+{
+    $c = $kernel->container();
+    $config = $kernel->config();
+    $clock = $c->get('clock');
+    $store = $c->get('queue.store');
+    $registry = $c->get('queue.registry');
+    $audit = $c->get('audit');
+    assert($clock instanceof Clock && $store instanceof JobRepository && $registry instanceof JobRegistry && $audit instanceof AuditLogger);
+
+    /** @var list<string> $known */
+    $known = $config->get('queue.queues', ['default']);
+    $queues = $known;
+    $asked = option($args, 'queue');
+    if ($asked !== null && $asked !== '') {
+        $queues = array_values(array_filter(array_map('trim', explode(',', $asked))));
+        $unknown = array_diff($queues, $known);
+        if ($unknown !== []) {
+            fwrite(STDERR, 'Unknown queue(s): ' . implode(', ', $unknown) . "\n");
+
+            return 1;
+        }
+    }
+
+    /** @var list<int> $backoff */
+    $backoff = $config->get('queue.backoff', [10, 60, 300]);
+    $once = option($args, 'once') !== null;
+
+    $options = new WorkerOptions(
+        queues: $queues,
+        maxAttempts: $config->int('queue.max_attempts', 3),
+        backoff: $backoff,
+        timeout: $config->int('queue.timeout', 120),
+        retryAfter: $config->int('queue.retry_after', 300),
+        sleepSeconds: max(1, int_option($args, 'sleep', 3)),
+        maxJobs: $once ? 1 : int_option($args, 'max-jobs', 0),
+        maxSeconds: int_option($args, 'max-time', 3600),
+        memoryMb: int_option($args, 'memory', 128),
+        stopWhenEmpty: $once || option($args, 'stop-when-empty') !== null,
+    );
+
+    $worker = new Worker($store, $registry, $clock, $options, static function (string $line): void {
+        echo $line, "\n";
+    }, $audit);
+
+    echo 'Worker on ' . implode(', ', $queues) . (function_exists('pcntl_alarm') ? '' : ' (no pcntl: job timeouts and signals off)') . "\n";
+
+    return $worker->run();
+}
+
+function cmd_queue_heartbeat(Kernel $kernel): int
+{
+    $queue = $kernel->container()->get('queue');
+    $clock = $kernel->container()->get('clock');
+    assert($queue instanceof Queue && $clock instanceof Clock);
+
+    $id = $queue->push('system.heartbeat', ['queued_at' => Time::toDb($clock->now())]);
+    echo "Queued heartbeat job #{$id}. Run `php bin/console queue:work --stop-when-empty`.\n";
+
+    return 0;
+}
+
+function cmd_queue_stats(Kernel $kernel): int
+{
+    $store = $kernel->container()->get('queue.store');
+    $clock = $kernel->container()->get('clock');
+    assert($store instanceof JobRepository && $clock instanceof Clock);
+
+    $stats = $store->stats($clock->now());
+    if ($stats === []) {
+        echo "No jobs queued.\n";
+    }
+    foreach ($stats as $queue => $s) {
+        printf("  %-10s ready %d · delayed %d · reserved %d\n", $queue, $s['ready'], $s['delayed'], $s['reserved']);
+    }
+    printf("  failed: %d\n", count($store->failedIds()));
+
+    return 0;
+}
+
+function cmd_queue_failed(Kernel $kernel): int
+{
+    $store = $kernel->container()->get('queue.store');
+    assert($store instanceof JobRepository);
+
+    $failed = $store->failed();
+    if ($failed === []) {
+        echo "No failed jobs.\n";
+    }
+    foreach ($failed as $f) {
+        printf("  #%d %s [%s] %d attempt(s), %s UTC\n      %s\n", $f['id'], $f['job'], $f['queue'], $f['attempts'], $f['failed_at'], $f['error']);
+    }
+
+    return 0;
+}
+
+function cmd_queue_retry(Kernel $kernel, string $which): int
+{
+    $store = $kernel->container()->get('queue.store');
+    $clock = $kernel->container()->get('clock');
+    assert($store instanceof JobRepository && $clock instanceof Clock);
+
+    if ($which === 'all') {
+        $ids = $store->failedIds();
+    } elseif (ctype_digit($which)) {
+        $ids = [(int) $which];
+    } else {
+        fwrite(STDERR, "Usage: queue:retry <id|all>\n");
+
+        return 1;
+    }
+
+    $retried = 0;
+    foreach ($ids as $id) {
+        if ($store->retry($id, $clock->now())) {
+            $retried++;
+        } else {
+            fwrite(STDERR, "No failed job #{$id}.\n");
+        }
+    }
+    echo "{$retried} job(s) back on their queues.\n";
+
+    return $retried === count($ids) ? 0 : 1;
 }
 
 function cmd_todo(string $command): int
