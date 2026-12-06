@@ -8,6 +8,7 @@ use App\Core\Kernel;
 use App\Core\Migrator;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Lookups\LookupService;
+use App\Shared\Lookups\LookupTable;
 use App\Shared\Notifications\NotificationService;
 use App\Shared\Notifications\Recipient;
 use App\Shared\Storage\StorageManager;
@@ -456,13 +457,16 @@ function cmd_uploads_prune(Kernel $kernel): int
 
 /**
  * Copies each processed photo, points its row at the new driver, then deletes the old copy.
- * Safe to stop and re-run. Listings (M11) extend this to listing_photos.
+ * Safe to stop and re-run. Drains both upload_sessions results and attached listing_photos.
  */
 function cmd_storage_move(Kernel $kernel, string $from, string $to): int
 {
     $manager = $kernel->container()->get('storage.manager');
     $repo = $kernel->container()->get('uploads.repository');
+    $listings = $kernel->container()->get('listings.repository');
+    $lookups = $kernel->container()->get('lookups');
     assert($manager instanceof StorageManager && $repo instanceof UploadRepository);
+    assert($listings instanceof App\Modules\Listings\ListingRepository && $lookups instanceof LookupService);
 
     if ($from === $to || !in_array($from, $manager->codes(), true) || !in_array($to, $manager->codes(), true)) {
         fwrite(STDERR, 'Usage: storage:move <from> <to>, drivers: ' . implode(', ', $manager->codes()) . "\n");
@@ -489,7 +493,23 @@ function cmd_storage_move(Kernel $kernel, string $from, string $to): int
             $moved++;
         }
     }
-    echo "Moved {$moved} photo(s) from {$from} to {$to}.\n";
+
+    // Attached photos live in listing_photos, which stores its own driver id.
+    $fromDriver = $lookups->id(LookupTable::STORAGE_DRIVERS, $from);
+    $toDriver = $lookups->id(LookupTable::STORAGE_DRIVERS, $to);
+    $photos = 0;
+    while (($batch = $listings->photosOnDriver($fromDriver, 200)) !== []) {
+        foreach ($batch as $photo) {
+            $key = $photo['storage_key'];
+            if ($source->has($key)) {
+                $target->put($key, $source->get($key), 'image/webp');
+            }
+            $listings->setPhotoDriver($photo['id'], $toDriver);
+            $source->delete($key);
+            $photos++;
+        }
+    }
+    echo "Moved {$moved} upload(s) and {$photos} listing photo(s) from {$from} to {$to}.\n";
 
     return 0;
 }

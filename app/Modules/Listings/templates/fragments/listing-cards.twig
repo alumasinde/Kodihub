@@ -1,0 +1,6 @@
+{# htmx swap target: the list the map's viewport produced. #}
+{% for listing in listings %}
+    {% include 'components/listing-card.twig' with { listing: listing, now: now } only %}
+{% else %}
+    <p class="muted">Nothing live in this area yet — try zooming out or clearing a filter.</p>
+{% endfor %}

@@ -1,0 +1,129 @@
+{% extends 'base.twig' %}
+
+{% block title %}Post a vacancy — {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page u-page-md">
+    <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Post a vacancy</h2>
+
+    {% if buildings is empty %}
+        <div class="card u-pad-lg u-center">
+            <h3 class="card__title">Add a building first</h3>
+            <p class="muted">Listings attach to a building — pin your building once, then post units in it.</p>
+            <a class="btn" href="/my/buildings/new">{% include 'components/icon.twig' with { name: 'building-2' } only %} Add building</a>
+        </div>
+    {% else %}
+        <div class="card u-pad-lg">
+            <form method="post" action="/my/listings" id="listing-form">
+                {{ csrf_field() }}
+
+                <div class="field">
+                    <label for="f-building">Building</label>
+                    <select id="f-building" name="building" required>
+                        <option value="">Choose one of your buildings</option>
+                        {% for b in buildings %}
+                            <option value="{{ b.publicId }}"{% if chosen == b.publicId or (buildings|length == 1) %} selected{% endif %}>
+                                {{ b.name }} — {{ b.areaName }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="f-category">Property type</label>
+                    <select id="f-category" name="category" required>
+                        <option value="">What kind of unit?</option>
+                        {% for c in categories %}
+                            <option value="{{ c.code }}">{{ c.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="u-row">
+                    <div class="field u-grow">
+                        <label for="f-rent">Monthly rent (KSh)</label>
+                        <input id="f-rent" name="rent" type="number" inputmode="numeric" min="1000" step="100" required>
+                    </div>
+                    <div class="field">
+                        <label for="f-dep">Deposit (months)</label>
+                        <input id="f-dep" name="deposit_months" type="number" inputmode="numeric" min="0" max="6" value="1" required>
+                    </div>
+                </div>
+
+                <div class="u-row">
+                    <div class="field u-grow">
+                        <label for="f-water">Water deposit (KSh)</label>
+                        <input id="f-water" name="water_deposit" type="number" inputmode="numeric" min="0" step="100" value="0">
+                    </div>
+                    <div class="field u-grow">
+                        <label for="f-power-dep">Power deposit (KSh)</label>
+                        <input id="f-power-dep" name="power_deposit" type="number" inputmode="numeric" min="0" step="100" value="0">
+                    </div>
+                </div>
+
+                <div class="u-row">
+                    <div class="field u-grow">
+                        <label for="f-agent">Agent fee (KSh) <span class="muted">— 0 for direct deals</span></label>
+                        <input id="f-agent" name="agent_fee" type="number" inputmode="numeric" min="0" step="100" value="0">
+                    </div>
+                    <div class="field u-grow">
+                        <label for="f-view">Viewing fee (KSh)</label>
+                        <input id="f-view" name="viewing_fee" type="number" inputmode="numeric" min="0" step="100" value="0">
+                    </div>
+                </div>
+
+                <div class="u-row">
+                    <div class="field u-grow">
+                        <label for="f-floor">Floor <span class="muted">(optional)</span></label>
+                        <input id="f-floor" name="floor" maxlength="20" placeholder="e.g. 2nd, Ground">
+                    </div>
+                    <div class="field u-grow">
+                        <label for="f-frontage">Frontage (m) <span class="muted">— shops only</span></label>
+                        <input id="f-frontage" name="frontage_m" type="number" inputmode="numeric" min="1" max="200" step="0.5">
+                    </div>
+                </div>
+
+                <div class="u-row">
+                    <div class="field u-grow">
+                        <label for="f-power">Power type</label>
+                        <select id="f-power" name="power_type">
+                            <option value="">Not specified</option>
+                            {% for p in power_types %}
+                                <option value="{{ p.code }}">{{ p.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="field check-row">
+                        <label><input type="checkbox" name="has_three_phase" value="1"> Three-phase power</label>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="f-desc">Description <span class="muted">— no phone numbers or links</span></label>
+                    <textarea id="f-desc" name="description" rows="3" maxlength="2000"></textarea>
+                </div>
+
+                <div class="field">
+                    <label>Photos <span class="muted">— clear shots help it rent faster</span></label>
+                    <div id="photo-widget" data-csrf="{{ csrf_token() }}">
+                        <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
+                        <button class="btn btn--ghost" type="button" id="photo-add">
+                            {% include 'components/icon.twig' with { name: 'image-plus' } only %} Add photos
+                        </button>
+                        <div class="photo-list" id="photo-list"></div>
+                    </div>
+                </div>
+
+                <div class="u-row u-mt-4">
+                    <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Post vacancy</button>
+                    <a class="btn btn--ghost" href="/my/listings">Cancel</a>
+                </div>
+            </form>
+        </div>
+    {% endif %}
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/assets/js/listing-photos.js"></script>
+{% endblock %}

@@ -924,3 +924,45 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
         transition-duration: 0.01ms !important;
     }
 }
+
+/* ===== M11: listing page ===== */
+
+/* Move-in cost breakdown */
+.cost-list { margin: var(--space-3) 0 0; }
+.cost-list > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px dashed var(--line);
+}
+.cost-list > div:last-child { border-bottom: 0; }
+.cost-list dt { color: var(--muted); }
+.cost-list dd { margin: 0; font-weight: 600; }
+
+/* Icon facts on the listing page */
+.fact-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.fact-list .icon { width: 1rem; height: 1rem; color: var(--brand); vertical-align: -0.15em; margin-right: var(--space-1); }
+
+/* Chip carrying an input (Max move-in) */
+.chip--field { gap: var(--space-2); }
+.chip--field input {
+    width: 7rem;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    outline: none;
+}
+.chip--field input::placeholder { color: var(--muted); }
+
+/* Pin highlight when hovering its card */
+.map-pin--hover { outline: 3px solid var(--brand); outline-offset: 1px; }
+
+/* Photo picker on the listing form */
+.photo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
+.photo-item { display: grid; gap: var(--space-1); }
+.photo-item__img { aspect-ratio: 4 / 3; border-radius: var(--radius); overflow: hidden; background: var(--bg-soft); }
+.photo-item__img img { width: 100%; height: 100%; object-fit: cover; }
+.photo-item__status { font-size: 0.75rem; color: var(--muted); }
+.photo-item--failed .photo-item__status { color: var(--danger); }

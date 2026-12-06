@@ -1,0 +1,113 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ listing.categoryLabel }} — {{ listing.buildingName }}, {{ listing.areaName }} | {{ app.name }}{% endblock %}
+
+{% block body %}
+<div class="u-page-md u-flush-head">
+    {% if listing.photoKeys|length %}
+        <div class="gallery" aria-label="Photos">
+            {% for key in listing.photoKeys %}
+                <img src="/files/{{ key }}" alt="{{ listing.categoryLabel }} photo {{ loop.index }}" {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    <div class="u-stack u-mt-4">
+        <div>
+            {% if live %}
+                {% include 'components/badge.twig' with { label: listing.fieldVerifiedAt ? 'Field verified' : 'Verified', tone: 'verified', icon: 'circle-check' } only %}
+                <span class="muted">{{ listing.verifiedAgo(now) }}</span>
+            {% else %}
+                {% include 'components/badge.twig' with { label: 'No longer listed', tone: 'warn', icon: 'clock' } only %}
+            {% endif %}
+        </div>
+
+        <h1>{{ listing.categoryLabel }} — {{ listing.buildingName }}</h1>
+        <p class="muted">{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ listing.areaName }}</p>
+
+        <div class="u-row">
+            <span class="listing-row__price mono">KSh {{ listing.rent|number_format(0, '.', ',') }}/mo</span>
+        </div>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">Total move-in cost: KSh {{ listing.moveInCost|number_format(0, '.', ',') }}</h2>
+            <dl class="cost-list">
+                <div><dt>Rent</dt><dd class="mono">KSh {{ listing.rent|number_format(0, '.', ',') }}</dd></div>
+                <div><dt>Deposit ({{ listing.depositMonths }}× rent)</dt><dd class="mono">KSh {{ (listing.rent * listing.depositMonths)|number_format(0, '.', ',') }}</dd></div>
+                {% if listing.waterDeposit %}<div><dt>Water deposit</dt><dd class="mono">KSh {{ listing.waterDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                {% if listing.powerDeposit %}<div><dt>Power deposit</dt><dd class="mono">KSh {{ listing.powerDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                {% if listing.agentFee %}<div><dt>Agent fee</dt><dd class="mono">KSh {{ listing.agentFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                {% if listing.viewingFee %}<div><dt>Viewing fee</dt><dd class="mono">KSh {{ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
+            </dl>
+            {% if listing.direct %}
+                <p>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal — no agent fee.</p>
+            {% endif %}
+        </section>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">Details</h2>
+            <ul class="fact-list">
+                {% if listing.floor %}<li>{% include 'components/icon.twig' with { name: 'building-2' } only %} {{ listing.floor }} floor</li>{% endif %}
+                {% if listing.powerTypeCode %}<li>{% include 'components/icon.twig' with { name: 'zap' } only %} {{ lookup_label('power_types', listing.powerTypeCode) }}{% if listing.hasThreePhase %} (three-phase){% endif %}</li>{% endif %}
+                {% if listing.frontageM %}<li>{% include 'components/icon.twig' with { name: 'ruler' } only %} {{ listing.frontageM }} m frontage</li>{% endif %}
+                {% if not listing.hasFreeViewing %}<li>{% include 'components/icon.twig' with { name: 'banknote' } only %} Viewing fee applies</li>{% endif %}
+            </ul>
+            {% if listing.description %}<p>{{ listing.description }}</p>{% endif %}
+        </section>
+
+        {% if distances|length %}
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Around this place</h2>
+                <ul class="fact-list">
+                    {% for d in distances %}
+                        <li>{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ d.distance_m }} m to {{ d.place }} <span class="muted">({{ d.place_type }})</span></li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+    </div>
+</div>
+
+{% if live %}
+    <div class="contact-bar">
+        <div id="reveal-target" class="u-grow u-row">
+            <button class="btn" type="button"
+                    hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "call"}'
+                    hx-target="#reveal-target" hx-swap="innerHTML" hx-include="#listing-csrf">
+                {% include 'components/icon.twig' with { name: 'phone' } only %} Call
+            </button>
+            <button class="btn btn--ghost" type="button"
+                    hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "whatsapp"}'
+                    hx-target="#reveal-target" hx-swap="innerHTML" hx-include="#listing-csrf">
+                {% include 'components/icon.twig' with { name: 'whatsapp' } only %} WhatsApp
+            </button>
+            <button class="btn btn--ghost" type="button" data-modal-open="#report-dialog">
+                {% include 'components/icon.twig' with { name: 'flag' } only %} Report
+            </button>
+        </div>
+    </div>
+    {{ csrf_field()|replace({'name="_token"': 'name="_token" id="listing-csrf"'})|raw }}
+
+    <dialog class="modal" id="report-dialog">
+        <form method="post" action="/l/{{ listing.publicId }}/report"
+              hx-post="/l/{{ listing.publicId }}/report" hx-target="#report-body" hx-swap="innerHTML">
+            <div id="report-body">
+                <h2 class="u-flush-head">Report this listing</h2>
+                <div class="check-row">
+                    {% for r in report_reasons %}
+                        <label><input type="radio" name="reason" value="{{ r.code }}"{% if loop.first %} checked{% endif %}> {{ r.label }}</label>
+                    {% endfor %}
+                </div>
+                <div class="field u-mt-2">
+                    <label for="report-note">Details (optional)</label>
+                    <textarea id="report-note" name="note" rows="3" maxlength="500"></textarea>
+                </div>
+                <div class="u-row u-mt-2">
+                    <button class="btn" type="submit">Send report</button>
+                    <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+                </div>
+            </div>
+        </form>
+    </dialog>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends 'base.twig' %}
+
+{% block title %}Map — {{ app.name }}{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/vendor/leaflet/1.9.4/leaflet.css">
+<script defer src="/assets/vendor/leaflet/1.9.4/leaflet.js"></script>
+{% endblock %}
+
+{% block body %}
+<div class="map-layout">
+    <div id="map" class="map-layout__map" data-center="{{ map_center }}" data-tile="{{ tile_url }}"></div>
+
+    <div class="sheet" data-state="half">
+        <button class="sheet__handle" type="button" aria-label="Resize list"></button>
+
+        <div class="chips" id="filters" role="toolbar" aria-label="Filters">
+            {% for kind, label in { houses: 'Houses', 'business-premises': 'Business' } %}
+                <button class="chip" type="button" data-filter="kind" data-value="{{ kind }}"
+                        aria-pressed="{{ filter.kind == kind ? 'true' : 'false' }}">{{ label }}</button>
+            {% endfor %}
+            {% for c in categories %}
+                <button class="chip" type="button" data-filter="category" data-value="{{ c.code }}"
+                        aria-pressed="{{ filter.category == c.code ? 'true' : 'false' }}">{{ c.label }}</button>
+            {% endfor %}
+            <button class="chip" type="button" data-filter="direct" data-value="1"
+                    aria-pressed="{{ filter.directOnly ? 'true' : 'false' }}">
+                {% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deals
+            </button>
+            <button class="chip" type="button" data-filter="free_viewing" data-value="1"
+                    aria-pressed="{{ filter.freeViewingOnly ? 'true' : 'false' }}">Free viewing</button>
+            <label class="chip chip--field">
+                Max move-in KSh
+                <input type="number" inputmode="numeric" min="0" step="1000" data-filter="max_move_in"
+                       value="{{ filter.maxMoveIn ?? '' }}" placeholder="any">
+            </label>
+        </div>
+
+        <div class="map-layout__list" id="listing-list"
+             hx-get="/api/listings" hx-target="this" hx-swap="innerHTML"
+             hx-trigger="refreshListings from:body">
+            {% include 'fragments/listing-cards.twig' with { listings: listings, now: now } only %}
+        </div>
+    </div>
+</div>
+
+<script type="application/json" id="pins-data">{{ pins_json }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="/assets/js/map.js"></script>
+<script type="module" src="/assets/js/filters.js"></script>
+{% endblock %}

@@ -1,0 +1,374 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Listings;
+
+use App\Shared\Lookups\LookupService;
+use App\Shared\Lookups\LookupTable;
+use App\Shared\Support\Geo\GeoPoint;
+use App\Shared\Support\Geo\SpatialSql;
+use App\Shared\Support\Time;
+use App\Shared\Support\Transactional;
+use Closure;
+use DateTimeImmutable;
+use PDO;
+
+final class ListingRepository
+{
+    use Transactional;
+
+    /** Total move-in cost as SQL, so the max_move_in filter matches moveInCost(). */
+    private const MOVE_IN = '(l.rent * (1 + l.deposit_months) + l.water_deposit + l.power_deposit + l.agent_fee)';
+
+    /** @param PDO|Closure(): PDO $db */
+    public function __construct(
+        private PDO|Closure $db,
+        private readonly SpatialSql $spatial,
+        private readonly LookupService $lookups,
+    ) {
+    }
+
+    private function columns(): string
+    {
+        return 'l.id, l.public_id, l.building_id, b.name AS building_name, b.area_id, a.name AS area_name,
+            a.slug AS area_slug, '
+            . $this->spatial->latitude('b.location') . ' AS lat, '
+            . $this->spatial->longitude('b.location') . ' AS lng, '
+            . 'c.code AS category_code, c.label AS category_label, k.code AS kind_code,
+            s.code AS status_code, l.floor, l.rent, l.deposit_months, l.water_deposit, l.power_deposit,
+            l.agent_fee, l.viewing_fee, pt.code AS power_type_code, l.has_three_phase, l.frontage_m,
+            l.description, l.posted_by, l.last_verified_at, l.field_verified_at';
+    }
+
+    private const FROM = 'FROM listings l
+        JOIN buildings b ON b.id = l.building_id AND b.deleted_at IS NULL
+        JOIN areas a ON a.id = b.area_id
+        JOIN ' . LookupTable::PROPERTY_CATEGORIES . ' c ON c.id = l.category_id
+        JOIN ' . LookupTable::PROPERTY_KINDS . ' k ON k.id = c.kind_id
+        JOIN ' . LookupTable::LISTING_STATUSES . ' s ON s.id = l.status_id
+        LEFT JOIN ' . LookupTable::POWER_TYPES . ' pt ON pt.id = l.power_type_id';
+
+    /** The computed-live condition; $cutoff is bound as :live_cutoff. */
+    private static function liveWhere(): string
+    {
+        return "s.code = 'active' AND l.last_verified_at IS NOT NULL AND l.last_verified_at >= :live_cutoff";
+    }
+
+    /**
+     * Live pins for the map / cards for the list (design §6):
+     * inside the viewport when a box is given, active + verified within LIVE_DAYS.
+     *
+     * @return list<Listing>
+     */
+    public function live(ListingFilter $filter, DateTimeImmutable $cutoff, int $limit = 300): array
+    {
+        $where = [self::liveWhere()];
+        $params = ['live_cutoff' => Time::toDb($cutoff)];
+
+        if ($filter->box !== null) {
+            $where[] = $this->spatial->within('b.location', ':bbox');
+            $params['bbox'] = $this->spatial->boxWkt($filter->box);
+        }
+        if ($filter->kind !== null) {
+            $where[] = 'k.code = :kind';
+            $params['kind'] = $filter->kind;
+        }
+        if ($filter->category !== null) {
+            $where[] = 'c.code = :category';
+            $params['category'] = $filter->category;
+        }
+        if ($filter->maxMoveIn !== null) {
+            $where[] = self::MOVE_IN . ' <= :max_move_in';
+            $params['max_move_in'] = $filter->maxMoveIn;
+        }
+        if ($filter->directOnly) {
+            $where[] = 'l.agent_fee = 0';
+        }
+        if ($filter->freeViewingOnly) {
+            $where[] = 'l.viewing_fee = 0';
+        }
+
+        $stmt = $this->db()->prepare(
+            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+             WHERE ' . implode(' AND ', $where) . '
+             ORDER BY l.last_verified_at DESC
+             LIMIT ' . max(1, min($limit, 1000))
+        );
+        $stmt->execute($params);
+
+        return array_values(array_map($this->hydrate(...), $stmt->fetchAll(PDO::FETCH_ASSOC)));
+    }
+
+    /** Same filter, count only (for "247+ verified listings" without loading rows). */
+    public function liveCount(ListingFilter $filter, DateTimeImmutable $cutoff): int
+    {
+        $where = [self::liveWhere()];
+        $params = ['live_cutoff' => Time::toDb($cutoff)];
+        if ($filter->box !== null) {
+            $where[] = $this->spatial->within('b.location', ':bbox');
+            $params['bbox'] = $this->spatial->boxWkt($filter->box);
+        }
+
+        $stmt = $this->db()->prepare(
+            'SELECT COUNT(*) ' . self::FROM . ' WHERE ' . implode(' AND ', $where)
+        );
+        $stmt->execute($params);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /** Detail page row — any status; the page decides what a non-live listing shows. */
+    public function findByPublicId(string $publicId): ?Listing
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+             WHERE l.public_id = :id AND l.deleted_at IS NULL'
+        );
+        $stmt->execute(['id' => $publicId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row, true) : null;
+    }
+
+    /** @return list<Listing> */
+    public function forCaretaker(int $userId): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+             WHERE b.caretaker_user_id = :uid AND l.deleted_at IS NULL
+             ORDER BY l.created_at DESC'
+        );
+        $stmt->execute(['uid' => $userId]);
+
+        return array_values(array_map($this->hydrate(...), $stmt->fetchAll(PDO::FETCH_ASSOC)));
+    }
+
+    public function create(
+        string $publicId,
+        int $buildingId,
+        int $categoryId,
+        string $statusCode,
+        ListingData $data,
+        int $actorId,
+        DateTimeImmutable $now,
+        bool $fieldVerified,
+    ): Listing {
+        $this->db()->prepare(
+            'INSERT INTO listings
+                (public_id, building_id, category_id, status_id, floor, rent, deposit_months,
+                 water_deposit, power_deposit, agent_fee, viewing_fee, power_type_id, has_three_phase,
+                 frontage_m, description, posted_by, last_verified_at, field_verified_at, created_at, created_by)
+             VALUES
+                (:public_id, :building, :category, :status, :floor, :rent, :deposit_months,
+                 :water_deposit, :power_deposit, :agent_fee, :viewing_fee, :power_type, :three_phase,
+                 :frontage, :description, :posted_by, :verified_at, :field_verified_at, :now, :actor)'
+        )->execute([
+            'public_id' => $publicId,
+            'building' => $buildingId,
+            'category' => $categoryId,
+            'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, $statusCode),
+            'floor' => $data->floor,
+            'rent' => $data->rent,
+            'deposit_months' => $data->depositMonths,
+            'water_deposit' => $data->waterDeposit,
+            'power_deposit' => $data->powerDeposit,
+            'agent_fee' => $data->agentFee,
+            'viewing_fee' => $data->viewingFee,
+            'power_type' => $data->powerTypeId,
+            'three_phase' => $data->hasThreePhase ? 1 : 0,
+            'frontage' => $data->frontageM,
+            'description' => $data->description,
+            'posted_by' => $actorId,
+            'verified_at' => Time::toDb($now),
+            'field_verified_at' => $fieldVerified ? Time::toDb($now) : null,
+            'now' => Time::toDb($now),
+            'actor' => $actorId,
+        ]);
+
+        $listing = $this->find((int) $this->db()->lastInsertId());
+        assert($listing instanceof Listing);
+
+        return $listing;
+    }
+
+    /** Attach one processed upload as a photo (storage_key = the upload's result key). */
+    public function addPhoto(int $listingId, int $storageDriverId, string $storageKey, ?int $width, ?int $height, ?int $bytes, ?string $phashHex, ?float $gpsLat, ?float $gpsLng, int $sortOrder, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'INSERT INTO listing_photos
+                (listing_id, storage_driver_id, storage_key, mime, bytes, width, height, phash, gps_lat, gps_lng, sort_order, created_at)
+             VALUES
+                (:listing, :driver, :key, :mime, :bytes, :width, :height,
+                 ' . ($phashHex !== null ? 'CAST(CONV(:phash, 16, 10) AS UNSIGNED)' : 'NULL') . ',
+                 :gps_lat, :gps_lng, :sort, :now)'
+        )->execute(array_filter([
+            'listing' => $listingId,
+            'driver' => $storageDriverId,
+            'key' => $storageKey,
+            'mime' => 'image/webp',
+            'bytes' => $bytes,
+            'width' => $width,
+            'height' => $height,
+            'phash' => $phashHex,
+            'gps_lat' => $gpsLat,
+            'gps_lng' => $gpsLng,
+            'sort' => $sortOrder,
+            'now' => Time::toDb($now),
+        ], static fn (mixed $v): bool => $v !== null));
+    }
+
+    /**
+     * Photo rows on a storage driver (storage:move drains them).
+     *
+     * @return list<array{id: int, storage_key: string}>
+     */
+    public function photosOnDriver(int $driverId, int $limit): array
+    {
+        $stmt = $this->db()->prepare('SELECT id, storage_key FROM listing_photos WHERE storage_driver_id = :d ORDER BY id LIMIT ' . max(1, $limit));
+        $stmt->execute(['d' => $driverId]);
+
+        /** @var list<array{id: int, storage_key: string}> */
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function setPhotoDriver(int $photoId, int $driverId): void
+    {
+        $this->db()->prepare('UPDATE listing_photos SET storage_driver_id = :d WHERE id = :id')
+            ->execute(['d' => $driverId, 'id' => $photoId]);
+    }
+
+    /** Renewal resets last_verified_at; M13 calls this after a YES answer. */
+    public function markVerified(int $listingId, DateTimeImmutable $at): void
+    {
+        $this->db()->prepare('UPDATE listings SET last_verified_at = :at WHERE id = :id')
+            ->execute(['at' => Time::toDb($at), 'id' => $listingId]);
+    }
+
+    public function setStatus(int $listingId, string $statusCode, int $actorId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE listings SET status_id = :status, updated_at = :now, updated_by = :actor WHERE id = :id'
+        )->execute([
+            'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, $statusCode),
+            'now' => Time::toDb($now),
+            'actor' => $actorId,
+            'id' => $listingId,
+        ]);
+    }
+
+    /** A renter asked for the caretaker's number (design §8: logged, never in HTML). */
+    public function recordLead(int $listingId, string $channelCode, string $visitorHash, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'INSERT INTO lead_events (listing_id, channel_id, visitor_hash, created_at) VALUES (:l, :c, :v, :now)'
+        )->execute([
+            'l' => $listingId,
+            'c' => $this->lookups->id(LookupTable::LEAD_CHANNELS, $channelCode),
+            'v' => $visitorHash,
+            'now' => Time::toDb($now),
+        ]);
+    }
+
+    /** A renter reported a problem (the two-report dispute lands in M14). */
+    public function recordReport(int $listingId, string $reasonCode, string $visitorHash, ?string $note, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'INSERT INTO reports (listing_id, reason_id, visitor_hash, note, created_at) VALUES (:l, :r, :v, :n, :now)'
+        )->execute([
+            'l' => $listingId,
+            'r' => $this->lookups->id(LookupTable::REPORT_REASONS, $reasonCode),
+            'v' => $visitorHash,
+            'n' => $note === null ? null : mb_substr($note, 0, 500),
+            'now' => Time::toDb($now),
+        ]);
+    }
+
+    /** The caretaker's phone — only fetched on an explicit, rate-limited reveal. */
+    public function caretakerPhone(Listing $listing): ?string
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT u.phone_e164 FROM listings l
+             JOIN buildings b ON b.id = l.building_id
+             JOIN users u ON u.id = b.caretaker_user_id
+             WHERE l.id = :id AND u.deleted_at IS NULL AND u.suspended_at IS NULL'
+        );
+        $stmt->execute(['id' => $listing->id]);
+        $phone = $stmt->fetchColumn();
+
+        return is_string($phone) && $phone !== '' ? $phone : null;
+    }
+
+    private function find(int $id): ?Listing
+    {
+        $stmt = $this->db()->prepare('SELECT ' . $this->columns() . ' ' . self::FROM . ' WHERE l.id = :id AND l.deleted_at IS NULL');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row, true) : null;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function hydrate(array $row, bool $withPhotos = false): Listing
+    {
+        $id = (int) $row['id'];
+
+        return new Listing(
+            $id,
+            (string) $row['public_id'],
+            (int) $row['building_id'],
+            (string) $row['building_name'],
+            (int) $row['area_id'],
+            (string) $row['area_name'],
+            isset($row['area_slug']) ? (string) $row['area_slug'] : null,
+            new GeoPoint((float) $row['lat'], (float) $row['lng']),
+            (string) $row['category_code'],
+            (string) $row['category_label'],
+            (string) $row['kind_code'],
+            (string) $row['status_code'],
+            isset($row['floor']) ? (string) $row['floor'] : null,
+            (int) $row['rent'],
+            (int) $row['deposit_months'],
+            (int) $row['water_deposit'],
+            (int) $row['power_deposit'],
+            (int) $row['agent_fee'],
+            (int) $row['viewing_fee'],
+            isset($row['power_type_code']) ? (string) $row['power_type_code'] : null,
+            (bool) $row['has_three_phase'],
+            isset($row['frontage_m']) ? (float) $row['frontage_m'] : null,
+            isset($row['description']) ? (string) $row['description'] : null,
+            isset($row['posted_by']) ? (int) $row['posted_by'] : null,
+            isset($row['last_verified_at']) ? Time::fromDb((string) $row['last_verified_at']) : null,
+            isset($row['field_verified_at']) ? Time::fromDb((string) $row['field_verified_at']) : null,
+            $withPhotos ? $this->photoKeys($id) : $this->firstPhotoKey($id),
+        );
+    }
+
+    /** @return list<string> */
+    private function photoKeys(int $listingId): array
+    {
+        $stmt = $this->db()->prepare('SELECT storage_key FROM listing_photos WHERE listing_id = :id ORDER BY sort_order, id');
+        $stmt->execute(['id' => $listingId]);
+
+        return array_values(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+    }
+
+    /** @return list<string> */
+    private function firstPhotoKey(int $listingId): array
+    {
+        $stmt = $this->db()->prepare('SELECT storage_key FROM listing_photos WHERE listing_id = :id ORDER BY sort_order, id LIMIT 1');
+        $stmt->execute(['id' => $listingId]);
+        $key = $stmt->fetchColumn();
+
+        return is_string($key) ? [$key] : [];
+    }
+
+    private function db(): PDO
+    {
+        if ($this->db instanceof Closure) {
+            $this->db = ($this->db)();
+        }
+
+        return $this->db;
+    }
+}

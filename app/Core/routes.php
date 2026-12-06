@@ -28,6 +28,4 @@ return static function (Router $r, Container $c): void {
         $r->get('/dev/upload', 'controller.system@devUpload');
     }
 
-    // Placeholder home. The Listings module takes over `/` in M11.
-    $r->get('/', 'controller.system@home');
 };

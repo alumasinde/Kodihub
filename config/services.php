@@ -32,6 +32,10 @@ use App\Modules\Buildings\BuildingRepository;
 use App\Modules\Buildings\BuildingService;
 use App\Modules\Buildings\Http\BuildingsController;
 use App\Modules\Buildings\Jobs\ComputePlaceDistancesJob;
+use App\Modules\Listings\Http\ListingsController;
+use App\Modules\Listings\Http\MyListingsController;
+use App\Modules\Listings\ListingRepository;
+use App\Modules\Listings\ListingService;
 use App\Modules\Seo\AreaRepository;
 use App\Modules\Seo\SeoVocabulary;
 use App\Shared\Audit\AuditLogger;
@@ -685,6 +689,58 @@ return [
     // Nearest place per type (design flow D); queued by BuildingService on every save.
     'job.buildings.place_distances' => static function (Container $c): ComputePlaceDistancesJob {
         return new ComputePlaceDistancesJob($c->get('buildings.repository'), $c->get('lookups'));
+    },
+
+    // ---- Listings (design §6 live rule, §11 public routes) --------------------------------
+
+    'listings.repository' => static function (Container $c): ListingRepository {
+        return new ListingRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('spatial'), $c->get('lookups'));
+    },
+
+    'listings.service' => static function (Container $c): ListingService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new ListingService(
+            $c->get('listings.repository'),
+            $c->get('uploads.repository'),
+            $c->get('lookups'),
+            $c->get('public_id'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    'controller.listings' => static function (Container $c): ListingsController {
+        $config = $c->get('config');
+
+        return new ListingsController(
+            $c->get('view'),
+            $c->get('listings.repository'),
+            $c->get('buildings.repository'),
+            $c->get('lookups'),
+            $c->get('hasher'),
+            $c->get('clock'),
+            $config->string('app.map.center', '-1.2085,36.7880'),
+            $config->string('app.map.tile_url'),
+        );
+    },
+
+    'controller.my_listings' => static function (Container $c): MyListingsController {
+        return new MyListingsController(
+            $c->get('view'),
+            $c->get('listings.repository'),
+            $c->get('buildings.repository'),
+            $c->get('listings.service'),
+            $c->get('lookups'),
+            $c->get('hasher'),
+            $c->get('clock'),
+        );
     },
 
     // Design pipeline order: TrustedProxy -> SecurityHeaders -> RateLimit -> Session -> Csrf.
