@@ -14,7 +14,7 @@ Each milestone depends only on the ones above it. Shared services come before th
 | M1 | Core Http | Request, Response, middleware pipeline, Router + FastRoute wiring, route middleware, HttpException | Routes dispatch; 404 and 405 return correct pages | 🟢 2026-12-06 |
 | M2 | Core Security | TrustedProxy, SecurityHeaders, RateLimiter, Csrf, Session | CSP/HSTS headers present, POST without token fails, burst of requests returns 429 | 🟢 2026-12-06 |
 | M3 | Frontend base | `base.twig`, `app.css` tokens, components (card, badge, money, icon, toast, skeleton), vendored HTMX/Alpine/Leaflet, `icons.svg` | A page renders from `base.twig`, icons show from the sprite, vendor files load with no console errors | 🟢 |
-| M4 | Database | PDO factory, `bin/console migrate`, lookup tables + seeds, core table migrations | `migrate` builds the schema; seeds fill all lookup tables | ⚪ |
+| M4 | Database | PDO factory, `bin/console migrate`, lookup tables + seeds, core table migrations | `migrate` builds the schema; seeds fill all lookup tables | 🟢 |
 | M5 | Lookups + Support | LookupService (cached), Phone (E.164), Clock, Geo, PublicId | `+254` numbers normalize; lookups resolve by `code` without repeated queries | ⚪ |
 | M6 | Queue + Audit | `jobs` table, `JobRepository`, `Worker`, `AuditLogger` | A queued job runs via `queue:work`; an audit row is written | ⚪ |
 | M7 | Notifications | NotificationService, `notification_templates`, SmsChannel, `LogGateway` (dev) + Africa's Talking gateway, `/hooks/sms/inbound` | `send()` writes to `var/notifications.log` in dev; a curl POST to the inbound hook stores a row | ⚪ |

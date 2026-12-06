@@ -3,22 +3,28 @@
 
 declare(strict_types=1);
 
+use App\Core\Database;
 use App\Core\Kernel;
+use App\Core\Migrator;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 $basePath = dirname(__DIR__);
 
-(new Kernel($basePath))->boot();
+$kernel = new Kernel($basePath);
+$kernel->boot();
 
 /** @var array<string, string> */
 $commands = [
-    'list' => 'Show this list',
-    'key:generate' => 'Write a fresh APP_KEY into .env',
-    'migrate' => 'Run database migrations (M4)',
-    'queue:work' => 'Run the queue worker (M6)',
-    'reminders:send' => 'Send due renewal reminders (M13)',
-    'storage:move' => 'Copy files between storage drivers (M8)',
+    'list'             => 'Show this list',
+    'key:generate'     => 'Write a fresh APP_KEY into .env',
+    'migrate'          => 'Run pending migrations',
+    'migrate:status'   => 'Show applied and pending migrations',
+    'migrate:rollback' => 'Roll back the last batch (optionally N batches)',
+    'seed'             => 'Fill lookup tables from database/seeds',
+    'queue:work'       => 'Run the queue worker (M6)',
+    'reminders:send'   => 'Send due renewal reminders (M13)',
+    'storage:move'     => 'Copy files between storage drivers (M8)',
 ];
 
 /** @var string $command */
@@ -27,6 +33,10 @@ $command = $argv[1] ?? 'list';
 $exit = match (true) {
     $command === 'list' => cmd_list($commands),
     $command === 'key:generate' => cmd_key_generate($basePath),
+    $command === 'migrate' => cmd_migrate($kernel),
+    $command === 'migrate:status' => cmd_migrate_status($kernel),
+    $command === 'migrate:rollback' => cmd_migrate_rollback($kernel, (int) ($argv[2] ?? 1)),
+    $command === 'seed' => cmd_seed($kernel),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -69,6 +79,80 @@ function cmd_key_generate(string $basePath): int
 
     file_put_contents($envFile, $contents);
     echo "APP_KEY written to .env\n";
+
+    return 0;
+}
+
+/** DDL runs under the migrator user, never the app user. */
+function migrator(Kernel $kernel): Migrator
+{
+    $dbConfig = $kernel->config()->section('database');
+    $migratorCreds = is_array($dbConfig['migrator'] ?? null) ? $dbConfig['migrator'] : [];
+    $db = Database::connect(array_merge($dbConfig, $migratorCreds));
+
+    return new Migrator($db, $kernel->basePath() . '/database/migrations');
+}
+
+function cmd_migrate(Kernel $kernel): int
+{
+    $ran = migrator($kernel)->migrate();
+
+    if ($ran === []) {
+        echo "Nothing to migrate.\n";
+    } else {
+        foreach ($ran as $name) {
+            echo "  migrated {$name}\n";
+        }
+        echo count($ran) . " migration(s) applied.\n";
+    }
+
+    return 0;
+}
+
+function cmd_migrate_status(Kernel $kernel): int
+{
+    foreach (migrator($kernel)->status() as $row) {
+        $state = $row['batch'] !== null ? "ran (batch {$row['batch']}, {$row['ran_at']} UTC)" : 'pending';
+        echo '  ' . str_pad($row['name'], 48) . $state . "\n";
+    }
+
+    return 0;
+}
+
+function cmd_migrate_rollback(Kernel $kernel, int $steps): int
+{
+    $reverted = migrator($kernel)->rollback($steps);
+
+    if ($reverted === []) {
+        echo "Nothing to roll back.\n";
+    } else {
+        foreach ($reverted as $name) {
+            echo "  reverted {$name}\n";
+        }
+    }
+
+    return 0;
+}
+
+/** Lookup seeds are plain .sql files run in filename order. */
+function cmd_seed(Kernel $kernel): int
+{
+    $dbConfig = $kernel->config()->section('database');
+    $migratorCreds = is_array($dbConfig['migrator'] ?? null) ? $dbConfig['migrator'] : [];
+    $db = Database::connect(array_merge($dbConfig, $migratorCreds));
+
+    $files = glob($kernel->basePath() . '/database/seeds/*.sql') ?: [];
+    sort($files);
+
+    foreach ($files as $file) {
+        $sql = file_get_contents($file);
+        if ($sql !== false && trim($sql) !== '') {
+            $db->exec($sql);
+            echo '  seeded ' . basename($file) . "\n";
+        }
+    }
+
+    echo "Seeding done.\n";
 
     return 0;
 }
