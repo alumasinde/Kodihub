@@ -1,6 +1,6 @@
 {% extends 'base.twig' %}
 
-{% block title %}Post a vacancy — {{ app.name }}{% endblock %}
+{% block title %}Post a vacancy · {{ app.name }}{% endblock %}
 
 {% block body %}
 <main class="page u-page-md">
@@ -9,7 +9,7 @@
     {% if buildings is empty %}
         <div class="card u-pad-lg u-center">
             <h3 class="card__title">Add a building first</h3>
-            <p class="muted">Listings attach to a building — pin your building once, then post units in it.</p>
+            <p class="muted">Listings attach to a building, pin your building once, then post units in it.</p>
             <a class="btn" href="/my/buildings/new">{% include 'components/icon.twig' with { name: 'building-2' } only %} Add building</a>
         </div>
     {% else %}
@@ -23,7 +23,7 @@
                         <option value="">Choose one of your buildings</option>
                         {% for b in buildings %}
                             <option value="{{ b.publicId }}"{% if chosen == b.publicId or (buildings|length == 1) %} selected{% endif %}>
-                                {{ b.name }} — {{ b.areaName }}
+                                {{ b.name }} · {{ b.areaName }}
                             </option>
                         {% endfor %}
                     </select>
@@ -63,7 +63,7 @@
 
                 <div class="u-row">
                     <div class="field u-grow">
-                        <label for="f-agent">Agent fee (KSh) <span class="muted">— 0 for direct deals</span></label>
+                        <label for="f-agent">Agent fee (KSh) <span class="muted">· 0 for direct deals</span></label>
                         <input id="f-agent" name="agent_fee" type="number" inputmode="numeric" min="0" step="100" value="0">
                     </div>
                     <div class="field u-grow">
@@ -78,7 +78,7 @@
                         <input id="f-floor" name="floor" maxlength="20" placeholder="e.g. 2nd, Ground">
                     </div>
                     <div class="field u-grow">
-                        <label for="f-frontage">Frontage (m) <span class="muted">— shops only</span></label>
+                        <label for="f-frontage">Frontage (m) <span class="muted">· shops only</span></label>
                         <input id="f-frontage" name="frontage_m" type="number" inputmode="numeric" min="1" max="200" step="0.5">
                     </div>
                 </div>
@@ -99,12 +99,12 @@
                 </div>
 
                 <div class="field">
-                    <label for="f-desc">Description <span class="muted">— no phone numbers or links</span></label>
+                    <label for="f-desc">Description <span class="muted">· no phone numbers or links</span></label>
                     <textarea id="f-desc" name="description" rows="3" maxlength="2000"></textarea>
                 </div>
 
                 <div class="field">
-                    <label>Photos <span class="muted">— clear shots help it rent faster</span></label>
+                    <label>Photos <span class="muted">· clear shots help it rent faster</span></label>
                     <div id="photo-widget" data-csrf="{{ csrf_token() }}">
                         <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
                         <button class="btn btn--ghost" type="button" id="photo-add">

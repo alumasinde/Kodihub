@@ -2,7 +2,7 @@
 {% if total|default(0) > listings|length %}
     <p class="list-note">
         {% include 'components/icon.twig' with { name: 'map-pin' } only %}
-        Showing {{ listings|length }} of {{ capped|default(false) ? total ~ '+' : total }} here — zoom in or add a filter to narrow it down.
+        Showing {{ listings|length }} of {{ capped|default(false) ? total ~ '+' : total }} here, zoom in or add a filter to narrow it down.
     </p>
 {% endif %}
 {% for listing in listings %}

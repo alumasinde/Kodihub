@@ -1,6 +1,6 @@
 {% extends 'base.twig' %}
 
-{% block title %}{{ building ? 'Edit' : 'Add' }} building — {{ app.name }}{% endblock %}
+{% block title %}{{ building ? 'Edit' : 'Add' }} building · {{ app.name }}{% endblock %}
 
 {% set nav_active = 'properties' %}
 
@@ -28,7 +28,7 @@
             </div>
 
             <div class="field">
-                <label>Location <span class="muted">— click the map to pin the entrance</span></label>
+                <label>Location <span class="muted">· click the map to pin the entrance</span></label>
                 <div class="pin-map" data-center="{{ map_center }}" data-tile="{{ tile_url }}">
                     <div class="pin-map__map"></div>
                     <span class="pin-map__hint">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Click or drag the pin</span>
@@ -64,7 +64,7 @@
             <div class="field">
                 <label for="f-water">Water source</label>
                 <select id="f-water" name="water_source">
-                    <option value="">—</option>
+                    <option value="">(none)</option>
                     {% for w in lookups('water_sources') %}
                         <option value="{{ w.code }}" {% if building and building.waterSourceId == w.id %}selected{% endif %}>{{ w.label }}</option>
                     {% endfor %}

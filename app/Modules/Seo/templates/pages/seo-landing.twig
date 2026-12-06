@@ -10,15 +10,15 @@
     {% if page_info and page_info.liveCount > 0 %}
         <p class="muted">
             {{ page_info.liveCount }} verified {{ type.plural|lower }},
-            {% if page_info.minRent %}KSh {{ page_info.minRent|number_format(0, '.', ',') }}–{{ page_info.maxRent|number_format(0, '.', ',') }} a month{% endif %}
-            — confirmed in the last 7 days.
+            {% if page_info.minRent %}KSh {{ page_info.minRent|number_format(0, '.', ',') }}–{{ page_info.maxRent|number_format(0, '.', ',') }} a month,{% endif %}
+            confirmed in the last 7 days.
         </p>
     {% endif %}
 
     {% if listings is empty %}
         <div class="card u-pad-lg u-center">
             <h3 class="card__title">Nothing live in {{ area.name }} right now</h3>
-            <p class="muted">Vacancies here move fast — check back, or look nearby:</p>
+            <p class="muted">Vacancies here move fast, check back, or look nearby:</p>
             {% if nearby|length %}
                 <div class="chips">
                     {% for n in nearby %}
@@ -54,7 +54,7 @@
 
     {% if page_info and page_info.liveCount > 0 and listings|length %}
         <section class="card u-pad u-mt-4">
-            <h2 class="u-flush-head">{{ type.plural }} in {{ area.name }} — the numbers</h2>
+            <h2 class="u-flush-head">{{ type.plural }} in {{ area.name }} · the numbers</h2>
             <ul class="fact-list">
                 <li>{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ page_info.liveCount }} verified listing{{ page_info.liveCount == 1 ? '' : 's' }} right now</li>
                 {% if page_info.minRent %}

@@ -12,7 +12,7 @@
         {% include 'components/badge.twig' with { label: 'Verified', tone: 'verified', icon: 'circle-check' } only %}
     </div>
     <div class="listing-row__body">
-        <h3 class="listing-row__title"><a href="{{ listing.url }}">{{ listing.categoryLabel }} — {{ listing.buildingName }}</a></h3>
+        <h3 class="listing-row__title"><a href="{{ listing.url }}">{{ listing.categoryLabel }} · {{ listing.buildingName }}</a></h3>
         <span class="listing-row__loc">
             {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ listing.areaName }}
         </span>

@@ -1,6 +1,6 @@
 {% extends 'base.twig' %}
 
-{% block title %}{{ app.name }} — Verified rentals in Nairobi{% endblock %}
+{% block title %}{{ app.name }} · Verified rentals in Nairobi{% endblock %}
 
 {% set nav_active = 'home' %}
 
@@ -69,7 +69,7 @@
         {% else %}
             <div class="card u-pad-lg u-center">
                 <h3 class="card__title">Nothing live yet</h3>
-                <p class="muted">Caretakers in {{ app.launch_area }} are adding their vacancies — check back soon.</p>
+                <p class="muted">Caretakers in {{ app.launch_area }} are adding their vacancies, check back soon.</p>
                 <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
             </div>
         {% endfor %}

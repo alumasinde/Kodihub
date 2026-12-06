@@ -383,7 +383,7 @@ final class DemoSeeder
         $features = $this->sample($isShop ? self::SHOP_FEATURES : self::HOUSE_FEATURES, 3);
 
         return sprintf(
-            '%s %s in %s. %s. %s. Demo listing for testing — not a real vacancy.',
+            '%s %s in %s. %s. %s. Demo listing for testing, not a real vacancy.',
             $this->pick(['Clean', 'Spacious', 'Newly painted', 'Well kept', 'Bright']),
             $label . ' ' . $where,
             $area,

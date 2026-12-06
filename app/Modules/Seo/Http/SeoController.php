@@ -98,7 +98,7 @@ final class SeoController
 
         $crumbs = $this->crumbs($area, [['name' => $type->heading($area), 'url' => null]]);
         $seo = new Seo(
-            $type->heading($area) . ' — ' . 'KodiHub',
+            $type->heading($area) . ' · ' . 'KodiHub',
             $this->description($type, $area, $seoPage),
             $page > 1 ? $path . '?page=' . $page : $path,
             $indexable ? 'index, follow' : 'noindex, follow',
@@ -154,7 +154,7 @@ final class SeoController
 
         $crumbs = $this->crumbs($area, [['name' => $area->name, 'url' => null]]);
         $seo = new Seo(
-            $area->name . ' rentals — KodiHub',
+            $area->name . ' rentals · KodiHub',
             ($area->guide ?? 'Verified houses and business premises in ' . $area->label() . '.'),
             '/areas/' . $area->slug,
             'index, follow',
@@ -247,7 +247,7 @@ final class SeoController
                 '@type' => 'ListItem',
                 'position' => $i + 1,
                 'url' => $this->appUrl . $l->url(),
-                'name' => $l->categoryLabel . ' — ' . $l->buildingName . ', ' . $l->areaName,
+                'name' => $l->categoryLabel . ' · ' . $l->buildingName . ', ' . $l->areaName,
             ];
         }
 
@@ -362,7 +362,7 @@ final class SeoController
     {
         return Response::html($this->view->render('pages/about.twig', [
             'seo' => new Seo(
-                title: 'About KodiHub — verified rentals, transparent move-in costs',
+                title: 'About KodiHub · verified rentals, transparent move-in costs',
                 description: 'KodiHub lists homes and business premises that were confirmed vacant in the last 7 days, with the full move-in cost shown up front.',
                 canonical: '/about',
                 robots: 'index, follow',
@@ -381,7 +381,7 @@ final class SeoController
         return Response::html($this->view->render('pages/contact.twig', [
             'seo' => new Seo(
                 title: 'Contact KodiHub',
-                description: 'For a listing, tap Call or WhatsApp on the listing page — you speak to the caretaker directly. For everything else, reach the KodiHub team.',
+                description: 'For a listing, tap Call or WhatsApp on the listing page, you speak to the caretaker directly. For everything else, reach the KodiHub team.',
                 canonical: '/contact',
                 robots: 'index, follow',
                 breadcrumbs: [['name' => 'Home', 'url' => '/'], ['name' => 'Contact', 'url' => null]],

@@ -68,7 +68,7 @@ final class ListingsController
         $listings = $this->listings->live($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days'), 6);
 
         $seo = new Seo(
-            'KodiHub — Verified houses and shops for rent in Nairobi & Kiambu',
+            'KodiHub · Verified houses and shops for rent in Nairobi & Kiambu',
             'Verified vacancies confirmed in the last 7 days. Real move-in costs: rent, deposit and fees up front.',
             '/',
             'index, follow',
@@ -114,7 +114,7 @@ final class ListingsController
 
         // /map is in the sitemap; filtered views canonicalise to the bare map page.
         $seo = new Seo(
-            'Live map of verified rentals — KodiHub',
+            'Live map of verified rentals · KodiHub',
             'Every pin is a vacancy confirmed in the last 7 days. Filter by type, move-in cost and landlord-direct.',
             '/map',
             $request->query === [] ? 'index, follow' : 'noindex, follow',
@@ -158,10 +158,10 @@ final class ListingsController
         $crumbs = [
             ['name' => 'Home', 'url' => '/'],
             ['name' => $listing->areaName, 'url' => '/areas/' . $listing->areaSlug],
-            ['name' => $listing->categoryLabel . ' — ' . $listing->buildingName, 'url' => null],
+            ['name' => $listing->categoryLabel . ' · ' . $listing->buildingName, 'url' => null],
         ];
         $seo = new Seo(
-            $listing->categoryLabel . ' — ' . $listing->buildingName . ', ' . $listing->areaName . ' | KodiHub',
+            $listing->categoryLabel . ' · ' . $listing->buildingName . ', ' . $listing->areaName . ' | KodiHub',
             'Verified ' . $listing->categoryLabel . ' in ' . $listing->areaName . ': KSh '
                 . number_format($listing->rent) . '/month, move-in KSh ' . number_format($listing->moveInCost()) . '.',
             $canonical,
@@ -218,7 +218,7 @@ final class ListingsController
                 $out[] = [
                     'icon' => 'droplets',
                     'label' => $this->lookups->rowById(LookupTable::WATER_SOURCES, $building->waterSourceId)->label
-                        . ($building->waterDaysPerWeek !== null ? ' — ' . $building->waterDaysPerWeek . '× a week' : ''),
+                        . ($building->waterDaysPerWeek !== null ? ' · ' . $building->waterDaysPerWeek . '× a week' : ''),
                 ];
             }
         }
@@ -233,7 +233,7 @@ final class ListingsController
             $out[] = ['icon' => 'eye', 'label' => 'Free viewing'];
         }
         if ($listing->isDirect()) {
-            $out[] = ['icon' => 'handshake', 'label' => 'Direct deal — no agent fee'];
+            $out[] = ['icon' => 'handshake', 'label' => 'Direct deal, no agent fee'];
         }
 
         return $out;
@@ -246,7 +246,7 @@ final class ListingsController
         $data = [
             '@context' => 'https://schema.org',
             '@type' => $residence ? 'Residence' : 'Place',
-            'name' => $listing->categoryLabel . ' — ' . $listing->buildingName,
+            'name' => $listing->categoryLabel . ' · ' . $listing->buildingName,
             'address' => [
                 '@type' => 'PostalAddress',
                 'addressLocality' => $listing->areaName,
@@ -420,7 +420,7 @@ final class ListingsController
             'id' => $l->publicId,
             'lat' => $l->location->lat,
             'lng' => $l->location->lng,
-            'title' => $l->categoryLabel . ' — ' . $l->buildingName,
+            'title' => $l->categoryLabel . ' · ' . $l->buildingName,
             'area' => $l->areaName,
             'rent' => $l->rent,
             'moveIn' => $l->moveInCost(),

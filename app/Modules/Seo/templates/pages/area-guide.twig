@@ -7,7 +7,7 @@
     {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
 
     <h1>Rentals in {{ area.name }}</h1>
-    <p class="muted">{{ area.label() }} — every listing below was confirmed vacant in the last 7 days.</p>
+    <p class="muted">{{ area.label() }}, every listing below was confirmed vacant in the last 7 days.</p>
 
     {% if area.guide %}
         <section class="card u-pad">
@@ -50,7 +50,7 @@
             {% else %}
                 <div class="card u-pad-lg u-center">
                     <h3 class="card__title">Nothing live in {{ area.name }} yet</h3>
-                    <p class="muted">Vacancies here get verified and posted as they open — check back soon, or browse the map.</p>
+                    <p class="muted">Vacancies here get verified and posted as they open, check back soon, or browse the map.</p>
                     <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
                 </div>
             {% endfor %}

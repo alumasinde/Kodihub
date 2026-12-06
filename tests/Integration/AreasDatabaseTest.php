@@ -62,13 +62,13 @@ final class AreasDatabaseTest extends DatabaseTestCase
         $groups = $this->areas()->pickerGroups();
         $byLabel = array_column($groups, 'options', 'label');
 
-        self::assertArrayHasKey('Ruiru — Kiambu', $byLabel);
-        self::assertSame('ruiru', $byLabel['Ruiru — Kiambu'][0]['slug'], 'the area itself comes first');
-        $kimbo = array_values(array_filter($byLabel['Ruiru — Kiambu'], static fn (array $o): bool => $o['slug'] === 'kimbo'));
+        self::assertArrayHasKey('Ruiru · Kiambu', $byLabel);
+        self::assertSame('ruiru', $byLabel['Ruiru · Kiambu'][0]['slug'], 'the area itself comes first');
+        $kimbo = array_values(array_filter($byLabel['Ruiru · Kiambu'], static fn (array $o): bool => $o['slug'] === 'kimbo'));
         self::assertNotEmpty($kimbo);
         self::assertStringContainsString('githurai kimbo', $kimbo[0]['search']);
 
-        $counties = array_map(static fn (array $g): string => explode(' — ', $g['label'])[1], $groups);
+        $counties = array_map(static fn (array $g): string => explode(' · ', $g['label'])[1], $groups);
         self::assertSame(['Nairobi', 'Kiambu'], array_values(array_unique($counties)), 'grouped by county, in catalog order');
     }
 

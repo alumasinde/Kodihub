@@ -1,5 +1,5 @@
 {% extends 'base.twig' %}
-{% block title %}Enter your code — {{ app.name }}{% endblock %}
+{% block title %}Enter your code · {{ app.name }}{% endblock %}
 
 {% block body %}
 <main class="page u-page-sm">
@@ -19,7 +19,7 @@
         </div>
 
         {% if new_user %}
-            <p class="muted">This number is new — tell us your name to create the account.</p>
+            <p class="muted">This number is new, tell us your name to create the account.</p>
             <div class="field">
                 <label for="first_name">First name</label>
                 <input id="first_name" name="first_name" type="text" autocomplete="given-name" maxlength="60" required>

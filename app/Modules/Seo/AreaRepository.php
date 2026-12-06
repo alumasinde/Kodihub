@@ -115,7 +115,7 @@ final class AreaRepository
             foreach ($estates[$id] ?? [] as $estate) {
                 $options[] = $option($estate, $estate->name);
             }
-            $out[] = ['label' => $town->name . ' — ' . $county, 'options' => $options];
+            $out[] = ['label' => $town->name . ' · ' . $county, 'options' => $options];
         }
 
         return $out;

@@ -34,7 +34,7 @@
                     {% include 'components/badge.twig' with { label: 'No longer listed', tone: 'warn', icon: 'clock' } only %}
                 {% endif %}
             </div>
-            <h1>{{ listing.categoryLabel }} — {{ listing.buildingName }}</h1>
+            <h1>{{ listing.categoryLabel }} · {{ listing.buildingName }}</h1>
             <p class="muted listing-head__loc">
                 {% include 'components/icon.twig' with { name: 'map-pin' } only %}
                 {{ listing.areaName }}{{ building and building.street ? ' · ' ~ building.street : '' }}
@@ -51,7 +51,7 @@
             </div>
             <div class="stat-card">
                 <small>Verified</small>
-                <b>{{ live ? listing.verifiedAgo(now)|replace({'Verified ': ''}) : '—' }}</b>
+                <b>{{ live ? listing.verifiedAgo(now)|replace({'Verified ': ''}) : 'n/a' }}</b>
             </div>
         </div>
     </div>
@@ -95,7 +95,7 @@
                 {% else %}
                     <p>
                         A verified {{ listing.categoryLabel|lower }} at {{ listing.buildingName }} in
-                        {{ listing.areaName }} — confirmed vacant
+                        {{ listing.areaName }}, confirmed vacant
                         {{ listing.lastVerifiedAt ? listing.verifiedAgo(now)|lower : 'recently' }}.
                         Rent KSh {{ listing.rent|number_format(0, '.', ',') }} a month with a total
                         move-in cost of KSh {{ listing.moveInCost|number_format(0, '.', ',') }}.
@@ -114,7 +114,7 @@
                     {% if listing.viewingFee %}<div><dt>Viewing fee</dt><dd class="mono">KSh {{ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
                 </dl>
                 {% if listing.isDirect %}
-                    <p>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal — no agent fee.</p>
+                    <p>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal, no agent fee.</p>
                 {% endif %}
             </section>
 
@@ -139,7 +139,7 @@
                         <div><dt>Power</dt><dd>{{ lookup_label('power_types', listing.powerTypeCode) }}{% if listing.hasThreePhase %} (three-phase){% endif %}</dd></div>
                     {% endif %}
                     <div><dt>Viewing</dt><dd>{{ listing.hasFreeViewing ? 'Free' : 'KSh ' ~ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>
-                    <div><dt>Agent</dt><dd>{{ listing.isDirect ? 'None — direct deal' : 'KSh ' ~ listing.agentFee|number_format(0, '.', ',') }}</dd></div>
+                    <div><dt>Agent</dt><dd>{{ listing.isDirect ? 'None, direct deal' : 'KSh ' ~ listing.agentFee|number_format(0, '.', ',') }}</dd></div>
                 </dl>
             </section>
 
