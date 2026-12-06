@@ -18,6 +18,7 @@
     <php>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_DEBUG" value="true"/>
+        <env name="APP_URL" value="http://kodihub.co.ke"/>
         <env name="APP_KEY" value="0000000000000000000000000000000000000000000000000000000000000001"/>
     </php>
 </phpunit>
