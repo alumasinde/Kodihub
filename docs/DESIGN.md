@@ -1,0 +1,542 @@
+# KodiHub — System Design
+
+> Version 4 · 2026-12-06 · Status: design (not yet built)
+> The product name is configurable. "KodiHub" is the default value of `APP_NAME`.
+
+---
+
+## 1. Product
+
+KodiHub is a map of houses and shops for rent where every pin was confirmed vacant in the last 7 days. It launches in one corridor (Ruaka – Two Rivers – Rosslyn), with a field team signing up caretakers on the ground.
+
+### Principles
+
+1. **Trusted supply comes first.** Every feature either brings in real vacancies or keeps out fake and stale ones.
+2. **Show the full cost.** Renters see the total move-in cost before they travel to a viewing.
+3. **Works on any phone.** Caretakers can manage listings entirely by SMS.
+4. **Facts, not claims.** The app works out location facts itself; it doesn't ask landlords to describe their own location.
+5. **Enterprise-grade by default.** Security, rate limiting and anti-spam are part of Core, not a later phase.
+
+### Features
+
+| Feature | Purpose |
+|---|---|
+| Map of verified listings | Only listings confirmed vacant in the last 7 days are shown |
+| 7-day SMS renewal | Caretaker replies "1 = vacant, 2 = taken"; a link is the fallback |
+| Move-in cost breakdown | Rent + deposit + water and power deposits + agent fee = total |
+| Renter "Report taken" | Two reports hide the listing until the caretaker confirms |
+| Trust badges | Direct, Free viewing, Field verified (strict rules, §12) |
+| Location facts | Distances to stages and anchor businesses, worked out from mapped places |
+| Lead tracking | Call and WhatsApp taps are logged: demand data and proof for landlords |
+| Field team onboarding | Internal team signs up caretakers with GPS-stamped photos |
+| Alerts (Phase 2) | "Tell me when…" by WhatsApp or SMS |
+
+**Dropped:** public Snap-a-sign with credits (fraud, moderation load, no consent) and the self-reported foot-traffic score.
+
+---
+
+## 2. Branding (config only)
+
+```
+APP_NAME=KodiHub
+APP_TAGLINE="Verified vacancies. Real move-in costs."
+APP_COLOR=#0f766e
+APP_URL=https://kodihub.co.ke
+LAUNCH_AREA="Ruaka – Two Rivers – Rosslyn"
+MAP_CENTER=-1.2085,36.7880
+MAP_ZOOM=14
+MAP_TILE_URL=https://api.maptiler.com/maps/streets/{z}/{x}/{y}.png?key=...
+SMS_SENDER_ID=KODIHUB
+SMS_KEYWORD=KODI
+```
+
+- Twig gets the `app` global, so templates use `{{ app.name }}`.
+- SMS text lives in `config/messages.php` and uses `app.name`.
+- Code uses the `App\` namespace and generic table names. The brand never appears in code.
+
+---
+
+## 3. Stack
+
+| Area | Choice |
+|---|---|
+| Language | PHP 8.2+, `declare(strict_types=1)`, PSR-4 via Composer |
+| Views | `twig/twig` (cache on in production, autoescape on) |
+| Routing | `nikic/fast-route` (cached route table) |
+| Config | `vlucas/phpdotenv` |
+| Database | MySQL 8 / MariaDB 10.6+ via PDO (no ORM) |
+| Files | `aws/aws-sdk-php` for the S3 driver; MySQL BLOB driver as the alternative |
+| Cache / rate limiting | Redis via the phpredis extension (no Composer package) |
+| Queue | MySQL `jobs` table with `SELECT … FOR UPDATE SKIP LOCKED` |
+| SMS | Africa's Talking (two-way), behind the Notifications module |
+| WhatsApp | Meta WhatsApp Cloud API, direct (Phase 2) |
+| Email | Amazon SES |
+| Bot check | Cloudflare Turnstile (HTTP call, no package) |
+| Map | Leaflet + MapTiler tiles (OpenStreetMap data); public OSM tiles in development only |
+| Hosting | AWS `af-south-1`: EC2 (Nginx + PHP-FPM), RDS MariaDB, ElastiCache Redis, S3 + CloudFront, SES; Cloudflare in front |
+| Dependency container | Home-made, explicit factories in `config/services.php` (no autowiring) |
+| Quality | PHPStan level 8, PHPUnit, `composer audit` in CI |
+
+**Speed:** OPcache with preload, `composer dump-autoload --classmap-authoritative`, Twig cache, cached routes, spatial indexes, lookup tables cached in memory, and no ORM.
+
+---
+
+## 4. Architecture
+
+### Folders
+
+```
+app/
+  Core/
+    Kernel.php            # Boots config, container, middleware, routes
+    Container.php         # Explicit container; factories in config/services.php
+    Database.php          # PDO factory
+    View.php              # Twig factory + globals
+    Http/                 # Request, Response, Middleware pipeline
+    Security/             # Csrf, RateLimiter, SecurityHeaders, TrustedProxy, Hasher, Turnstile
+  Shared/
+    Lookups/              # LookupRepository, LookupService (cached)
+    Storage/              # Storage interface, S3/MySQL/Local drivers, PresignedUpload, ImageProcessor
+    Notifications/        # SMS, WhatsApp, email: channels, gateways, webhooks (§8)
+    Queue/                # Job, JobRepository, Worker
+    Audit/                # AuditLogger
+    Support/              # Phone (E.164), Clock, Geo, PublicId
+  Modules/
+    Accounts/             # Users, roles, permissions, login codes, TOTP, trust score
+    Buildings/            # Compound/plaza: location, water, security, fibre
+    Listings/             # Vacant unit: map, search, details, move-in cost
+    Renewals/             # 7-day SMS/link check
+    Reports/              # Renter reports
+    Leads/                # Call/WhatsApp taps, phone reveal
+    Places/               # Mapped stages/anchors, works out location facts
+    FieldOps/             # Internal field team pages
+    Moderation/           # Probation queue, content filter, duplicate checks
+    Alerts/               # Phase 2
+    Admin/                # Back office
+config/   app.php database.php storage.php security.php messages.php modules.php services.php
+public/   index.php assets/            # The only web root
+database/ migrations/ seeds/
+bin/      console                      # migrate, queue:work, reminders:send, storage:move
+tests/
+```
+
+### Module layout
+
+```
+Modules/Listings/
+  Listing.php               # Model
+  ListingRepository.php     # SQL only
+  ListingService.php        # Business rules
+  ListingController.php     # Twig pages
+  ListingApiController.php  # JSON for the map
+  Requests/                 # Typed, validated input DTOs
+  routes.php
+  templates/
+```
+
+### Rules
+
+- Modules call each other's **services only**, never another module's repository.
+- `config/modules.php` turns modules on or off.
+
+### Layers
+
+| Layer | Does | Never does |
+|---|---|---|
+| Model | Data plus small checks and calculations | SQL, HTTP |
+| Repository | SQL in, models out (prepared statements only) | Rules |
+| Service | Rules, workflows, ownership checks, calls to other modules | SQL, HTML |
+| Controller | Validated request in, call a service, Twig or JSON out | Logic |
+
+### Comment style: short and clear
+
+```php
+final class Listing
+{
+    // Total cash needed to move in.
+    public function moveInCost(): int
+    {
+        return $this->rent * (1 + $this->depositMonths)
+            + $this->waterDeposit + $this->powerDeposit + $this->agentFee;
+    }
+}
+```
+
+---
+
+## 5. Database
+
+### Conventions
+
+- **No ENUM, no SET, no hard-coded status strings.** Every fixed list is a lookup table with a foreign key.
+- **People always have `first_name` and `last_name`.**
+- `id BIGINT UNSIGNED` is internal only. `public_id CHAR(26)` (a random, sortable ID) is used in URLs and the API.
+- Audit columns: `created_at`, `updated_at`, `created_by`, `updated_by`, `deleted_at`.
+- Phone numbers are stored in international format (`+2547XXXXXXXX`).
+- utf8mb4 and strict SQL mode. All times in UTC.
+
+### Lookup tables
+
+All lookup tables share one shape:
+
+```sql
+CREATE TABLE listing_statuses (
+    id         SMALLINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(40)  NOT NULL UNIQUE,   -- stable key used in code
+    label      VARCHAR(80)  NOT NULL,          -- display text
+    sort_order SMALLINT     NOT NULL DEFAULT 0,
+    is_active  TINYINT(1)   NOT NULL DEFAULT 1
+);
+```
+
+| Lookup | Values (seeded) |
+|---|---|
+| `property_kinds` | house, shop |
+| `property_categories` (+ `kind_id`) | bedsitter, studio, 1br, 2br, 3br, shop, stall, office, godown |
+| `listing_statuses` | draft, pending_review, active, disputed, taken, archived, rejected |
+| `water_sources` | county, borehole, mixed |
+| `power_types` | token, postpaid, none |
+| `fibre_providers` | safaricom, zuku, faiba, other |
+| `place_types` | stage, supermarket, school, hospital, bank, market |
+| `lead_channels` | call, whatsapp |
+| `notification_channels` | sms, whatsapp, email |
+| `notification_statuses` | queued, sent, delivered, failed, fell_back, suppressed |
+| `renewal_channels` | sms, link |
+| `renewal_answers` | vacant, taken |
+| `report_reasons` | taken, viewing_fee, fake_photos, wrong_price, scam |
+| `storage_drivers` | s3, mysql, local |
+| `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
+
+In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` caches all lookup tables in APCu/Redis.
+
+### Core tables
+
+| Table | Key columns |
+|---|---|
+| `users` | public_id, **first_name, last_name**, phone_e164 (unique), email, phone_verified_at, totp_secret_enc, trust_score, suspended_at |
+| `user_roles`, `role_permissions` | Role-based access control |
+| `login_codes` | phone_e164, code_hash, expires_at, attempts, ip_hash |
+| `sessions` | id, user_id, ip_hash, user_agent_hash, last_seen_at, expires_at |
+| `consents` | user_id, purpose, channel, given_at, withdrawn_at |
+| `buildings` | public_id, name, `location POINT SRID 4326` + SPATIAL INDEX, area, street, caretaker_user_id, water_source_id, water_days_per_week, has_gate, has_guard, has_cctv, has_parking |
+| `building_fibre_providers` | building_id, fibre_provider_id |
+| `building_place_distances` | building_id, place_type_id, place_id, distance_m |
+| `listings` | public_id, building_id, category_id, status_id, floor, rent, deposit_months, water_deposit, power_deposit, agent_fee, viewing_fee, power_type_id, has_three_phase, frontage_m, description, posted_by, last_verified_at, field_verified_at |
+| `listing_photos` | listing_id, storage_driver_id, storage_key, mime, bytes, width, height, phash, gps_lat, gps_lng, taken_at, sort_order |
+| `files` | key (PK), mime, bytes, `data LONGBLOB` (MySQL storage driver only) |
+| `upload_sessions` | public_id, user_id, incoming_key, expires_at, completed_at |
+| `renewals` | listing_id, channel_id, token_hash, sent_at, answered_at, answer_id |
+| `notification_templates` | code, channel_id, locale (en, sw), body, provider_template_name, is_active |
+| `notifications` | user_id or phone_e164/email, channel_id, template_id, status_id, provider_ref (unique), cost, fallback_of_id, queued_at, sent_at, delivered_at, failed_reason |
+| `inbound_messages` | channel_id, sender, body, provider_ref (unique), matched_renewal_id, received_at |
+| `contact_preferences` | user_id, preferred_channel_id, whatsapp_opt_in_at, quiet_hours_opt_out |
+| `reports` | listing_id, reason_id, visitor_hash, note, created_at, resolved_at, resolved_by |
+| `places` | place_type_id, name, `location POINT SRID 4326` + SPATIAL INDEX |
+| `lead_events` | listing_id, channel_id, visitor_hash, created_at |
+| `alert_subscribers` | **first_name, last_name**, phone_e164, consent_id |
+| `alerts` | subscriber_id, bbox, kind_id, category_id, max_move_in |
+| `jobs` | queue, payload JSON, attempts, available_at, reserved_at |
+| `audit_logs` | actor_user_id, action, entity_type, entity_id, ip_hash, user_agent, changes JSON, created_at (append-only) |
+
+### Key queries
+
+- **Map:** `MBRContains(:bbox, b.location) AND l.status_id = :active AND l.last_verified_at >= NOW() - INTERVAL 7 DAY`
+- **"Live" is not a stored status.** It means `active` plus confirmed within 7 days, so no background job is needed to expire listings, and a late renewal brings a listing back instantly.
+
+### Database users
+
+- `app` — SELECT, INSERT, UPDATE, DELETE only.
+- `migrator` — DDL rights; used only by `bin/console migrate`.
+
+---
+
+## 6. File storage (S3 or MySQL, switchable)
+
+```php
+interface Storage
+{
+    public function put(string $key, string $contents, string $mime): void;
+    public function get(string $key): string;
+    public function url(string $key): string;   // S3: CDN or signed URL; MySQL: /files/{key}
+    public function delete(string $key): void;
+}
+```
+
+```
+STORAGE_DRIVER=s3        # s3 | mysql | local
+S3_BUCKET=  S3_REGION=af-south-1  S3_KEY=  S3_SECRET=  S3_CDN_URL=
+```
+
+- The database stores only `storage_key` and `storage_driver_id`, never full URLs.
+- Each photo remembers its driver, so you can switch while both kinds of file exist.
+- `bin/console storage:move mysql s3` copies files across and updates the rows.
+
+### Upload flow with S3 (fast: the browser uploads straight to S3)
+
+```
+1. POST /uploads/sign      server checks the user, permission and rate limit, then returns a pre-signed upload form
+                           (max 8 MB, image/* only, key incoming/{random}, expires in 5 min)
+2. Browser → S3            the file goes straight to the bucket, not through PHP
+3. POST /uploads/complete  server queues a ProcessPhoto job
+4. Worker
+   - check the real file type and dimensions before decoding (max 40 MP, blocks decompression bombs)
+   - read GPS from EXIF (for Field verified), then strip all EXIF
+   - re-encode with GD to WebP at 1280 px and a 320 px thumbnail (destroys any hidden payload)
+   - perceptual hash for duplicate detection
+   - write to listings/{public_id}/…, delete the incoming/ file
+```
+
+### Upload flow with MySQL
+
+The file goes through PHP into a temp file and runs the same checks and re-encoding. The bytes are stored in `files.data` and served by a controller with `nosniff` and caching headers.
+
+### Upload rules
+
+- Random file keys only; the user's filename is never used.
+- Private bucket. Processed photos are served through a CDN.
+- Lifecycle rule: delete `incoming/*` after 1 day.
+- The IAM user can only access `incoming/*` and `listings/*`.
+
+---
+
+## 7. Security
+
+### Request pipeline (middleware, in order)
+
+```
+TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth → Permission → Controller
+```
+
+### SQL injection
+
+| Control | Detail |
+|---|---|
+| Prepared statements only | PDO with `EMULATE_PREPARES=false`; every value is bound |
+| Column and table names | Sort and filter columns come from fixed lists in code, never from input |
+| Enforced in CI | PHPStan level 8 plus a check that fails on string-built SQL or `->query($var)` |
+| Least privilege | The app's DB user has no DDL rights |
+
+### Input and output
+
+- **Request DTOs:** each endpoint has a typed request class that rejects unknown fields and checks lengths, number ranges, coordinates and phone format.
+- **Twig:** autoescape on; `|raw` is never used on user content.
+- **CSP with nonces:** no inline scripts unless they carry the nonce.
+- **Security headers:** HSTS, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, strict Referrer-Policy, and a Permissions-Policy allowing only `geolocation=self` and `camera=self`.
+- **JSON:** sent with `JSON_THROW_ON_ERROR` and the correct `Content-Type`.
+
+### Authentication and access
+
+- **Login codes:** 6 digits, stored as an HMAC hash, valid 5 minutes, maximum 5 tries, then the phone is locked for 30 minutes.
+- **SMS-pumping protection:** only `+254` numbers, Turnstile before any code is sent, and caps per phone, per IP and per day.
+- **Sessions:** Secure, HttpOnly, SameSite=Lax; a new session ID on login; idle timeout of 30 minutes for staff and 7 days for caretakers; users can sign out other devices.
+- **Staff (admin, moderator, field agent):** login code plus an authenticator-app code (TOTP); optional IP allowlist for `/admin`.
+- **Access control:** role-based permissions. **Ownership is checked in the service layer:** a caretaker can only edit their own buildings and listings.
+- **CSRF:** a token on every POST form; webhooks are excluded and verified separately.
+- **Secrets:** `.env` sits outside `public/`. Secret fields (such as TOTP secrets) are encrypted with `APP_KEY` (libsodium).
+
+### Rate limiting
+
+- Redis with a sliding window.
+- Requests are counted per user ID, or per IP (/64 block for IPv6) when signed out.
+- Over the limit returns `429` with `Retry-After`.
+- Cloudflare rate-limiting rules and Nginx `limit_req` sit in front as the first line of defence.
+
+| Action | Limit |
+|---|---|
+| Send login code | 1 per 60 s, 5 per hour per phone; 10 per hour per IP |
+| Verify login code | 5 per code; 20 per hour per IP |
+| Map API | 120 per minute per IP |
+| Reveal caretaker phone | 20 per hour per visitor |
+| Report a listing | 1 per listing, 5 per day per visitor |
+| Create listing | 5 per day on probation; 50 per day once trusted |
+| Upload a photo | 30 per hour per user |
+| Provider webhooks (SMS, WhatsApp, SES) | Signature or secret checked, allowed IPs, duplicates ignored (`provider_ref` is unique) |
+| Notifications per recipient | Max 5 non-login messages per day; login codes limited as above |
+
+### Anti-spam and anti-fraud
+
+1. **Only verified phones can post.** New accounts start on **probation**: listings go to `pending_review` until 3 have been approved.
+2. **Phone numbers are never in HTML or the API.** "Call" sends a rate-limited, logged POST that returns the number. This stops scrapers and spam calls.
+3. **Content filter:** descriptions can't contain phone numbers, links, or phrases like "pay viewing fee" or "send to till".
+4. **Duplicate detection:** same building, category and rent; photo perceptual hashes catch the same image reused across accounts.
+5. **Trust score:** disputes, viewing-fee reports and rejected listings lower it. Below a threshold the user is suspended automatically and moderators are alerted.
+6. **Forms:** Turnstile, a hidden honeypot field, and a minimum time before submission.
+7. **Public IDs:** sequential IDs are never exposed, so listings can't be enumerated.
+
+### Audit and logging
+
+- `audit_logs` is append-only. It records every status change, every role change and every admin, moderator and field action.
+- Users never see stack traces.
+- Logs are structured, and phone numbers in them are masked (`+2547******123`).
+
+### Privacy (Kenya Data Protection Act, 2019)
+
+- **Consent:** each caretaker's SMS YES is recorded in `consents`.
+- **Retention:** login codes are deleted daily, SMS logs after 12 months, visitor hashes are rotated daily.
+- **Deletion:** on request, a user's records are anonymised and the audit trail is kept.
+
+---
+
+## 8. Notifications (SMS, WhatsApp, email)
+
+### What each channel is for
+
+| Channel | Used for | Phase |
+|---|---|---|
+| **SMS** | Login codes, 7-day renewals ("Reply 1 / 2"), consent YES, dispute checks | MVP (core: works on every phone, no data needed) |
+| **Email** | Staff accounts, security alerts, invoices and landlord reports | MVP for staff, Phase 3 for billing |
+| **WhatsApp** | Renter alerts, renewals with tap buttons, shareable listings | Phase 2 |
+
+### Providers
+
+| Channel | Provider | Why | Alternatives |
+|---|---|---|---|
+| SMS | **Africa's Talking** | Kenyan, direct to Safaricom/Airtel/Telkom, two-way SMS, delivery reports, USSD later | Onfon, Advanta, Celcom Africa (cheaper one-way bulk) |
+| WhatsApp | **Meta WhatsApp Cloud API** (direct) | No reseller markup, hosted by Meta, plain REST | 360dialog, Africa's Talking WhatsApp |
+| Email | **Amazon SES** | Already on AWS, ~$0.10 per 1,000, good deliverability | Postmark (best deliverability, pricier) |
+
+All gateways are called over REST with the HTTP client already in use. No provider SDKs are needed. Prices change often: get current quotes before committing.
+
+### Module layout
+
+```
+Shared/Notifications/
+  NotificationService.php   # Picks channel, applies fallback, queues the send
+  Channel.php               # Interface: send(Message): SendResult
+  Channels/                 # SmsChannel, WhatsAppChannel, EmailChannel
+  Gateways/                 # AfricasTalkingGateway, MetaWhatsAppGateway, SesGateway, LogGateway (dev)
+  Webhooks/                 # Delivery reports + inbound replies, signature-checked
+  TemplateRenderer.php      # Fills templates per channel and locale
+```
+
+```php
+// Send "renewal_check" to a user on their preferred channel, with SMS fallback.
+$this->notifications->send($user, 'renewal_check', ['unit' => $listing->label()]);
+```
+
+### Rules
+
+- **Every send goes through the queue.** Controllers and services never call a gateway directly.
+- **Channel choice:** the user's `contact_preferences`, otherwise SMS. Login codes always go by SMS.
+- **Fallback:** if WhatsApp is not delivered within ~15 minutes, an SMS is sent and linked through `fallback_of_id`.
+- **Templates:** stored in `notification_templates` per channel and locale (English, Swahili). WhatsApp templates must be approved by Meta first and use the utility category.
+- **Quiet hours:** no messages between 21:00 and 07:00 (Nairobi time), except login codes. Messages wait until 07:00.
+- **Per-recipient cap:** at most 5 non-login messages per day.
+- **Opt-out:** STOP on any channel is honoured immediately and recorded in `consents`. Opted-out recipients get status `suppressed`.
+- **Cost tracking:** provider cost is stored per message for monthly reports.
+
+### Inbound replies
+
+1. A reply arrives on `/hooks/sms/inbound` (or `/hooks/whatsapp`) and is stored in `inbound_messages`.
+2. The sender is matched to the **one open renewal** for that phone (see §9 flow B).
+3. `1` or a "Still vacant" tap confirms the listing. `2` or "Taken" marks it taken. `STOP` opts out. Anything else gets a short help reply.
+
+### Webhook security
+
+| Provider | Check |
+|---|---|
+| Africa's Talking | IP allowlist plus a secret in the callback URL |
+| Meta WhatsApp | `X-Hub-Signature-256` HMAC with the app secret; verify token on GET |
+| Amazon SES (via SNS) | SNS message signature verified; bounces and complaints suppress the address |
+
+Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries are ignored.
+
+### Before launch
+
+- Register the SMS sender ID with Safaricom (can take weeks). See §13.
+- Get a shared shortcode with a keyword for two-way SMS. Until it is live, renewals use links only.
+- Set up SPF, DKIM and DMARC for the email domain.
+- Start Meta Business verification early for Phase 2.
+
+---
+
+## 9. Key flows
+
+**A. Field team signs up a caretaker**
+1. The field agent creates a building pinned by GPS and uploads photos.
+2. They enter the caretaker's first name, last name and phone. The caretaker gets an SMS asking for consent and replies YES.
+3. The listing goes live with the **Field verified** badge.
+
+**B. 7-day renewal**
+1. On day 6 the caretaker gets: *"KodiHub: Is the 1BR at Ruaka Heights still vacant? Reply 1 = Yes, 2 = Taken."*
+2. **Only one open question per phone at a time.** A caretaker with several units gets the next one after answering, so a reply of "1" is never ambiguous.
+3. A reply of 1 resets `last_verified_at`. A reply of 2 sets the status to `taken`. No reply means the listing drops off the map on day 7.
+4. The same question also goes out as a link to a page with buttons that submit a POST. A plain GET never changes anything, because link previews would trigger it.
+
+**C. Renter reports a listing**
+1. Two separate "taken" reports within 48 hours set the status to `disputed`, which hides the listing.
+2. The caretaker gets an SMS asking them to confirm. Replying 1 restores the listing.
+3. A "viewing fee" report removes the Free viewing badge and lowers the poster's trust score.
+
+**D. Location facts**
+1. Admins map the corridor's places once.
+2. When a building is saved, a job works out the nearest place of each type and stores the result in `building_place_distances`.
+3. The listing page shows, for example: *"40 m to Ruaka stage · 120 m to Naivas"*.
+
+---
+
+## 10. Routes
+
+```
+GET  /                          Map
+GET  /l/{public_id}             Listing page (shareable, WhatsApp preview)
+POST /l/{public_id}/report
+POST /l/{public_id}/reveal      Returns phone + logs lead (rate limited)
+GET  /api/listings?bbox=&kind=&category=&max_move_in=&direct=&free_viewing=
+GET  /login · POST /login/code · POST /login/verify · POST /logout
+GET  /my/buildings · /my/listings · /my/listings/new
+POST /uploads/sign · POST /uploads/complete
+GET  /r/{token} · POST /r/{token}
+POST /hooks/sms/inbound         Africa's Talking replies (allowed IPs + secret)
+POST /hooks/sms/delivery        Africa's Talking delivery reports
+GET  /hooks/whatsapp            Meta webhook verification (Phase 2)
+POST /hooks/whatsapp            Meta replies + statuses, X-Hub-Signature-256 checked (Phase 2)
+POST /hooks/ses                 SES bounces/complaints via SNS, signature checked
+GET  /files/{key}               MySQL storage driver only
+GET  /field/…                   Field team (staff + TOTP)
+GET  /admin/…                   Admin and moderation (staff + TOTP)
+```
+
+---
+
+## 11. Roadmap
+
+| Phase | Scope |
+|---|---|
+| **1 · MVP** | Core + Security, Lookups, Storage, Notifications (SMS + email), Queue, Audit, Accounts, Buildings, Listings, Renewals, Reports, Leads, FieldOps, Moderation, Admin |
+| **2** | Places (location facts), Alerts, WhatsApp channel, viewing time slots, link previews |
+| **3** | Paid plans for agents and landlords, featured listings, shop insights from lead data, tenant reviews of buildings, second corridor |
+
+Renters never pay. Money comes from landlords and agents once lead data shows KodiHub brings them tenants.
+
+---
+
+## 12. Badges
+
+| Badge | Rule |
+|---|---|
+| **Direct** | Posted by a caretaker or owner whose phone was verified by code |
+| **Free viewing** | `viewing_fee = 0`; removed and flagged if a renter reports a fee |
+| **Field verified** | Visited by the field team in the last 30 days, with GPS-stamped photos |
+
+---
+
+## 13. Decisions
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 1 | Two-way SMS | **Shared shortcode with a keyword** (keyword set by `SMS_KEYWORD`, default `KODI`). Each renewal SMS also carries a link. Until the shortcode is live, renewals run on **links only**. | Replies by SMS are core for caretakers on feature phones; a shared shortcode costs a fraction of a dedicated one. The link fallback means launch is not blocked by the shortcode. |
+| 2 | SMS sender ID | **Register an alphanumeric sender ID now** (`SMS_SENDER_ID`, default `KODIHUB`). | Safaricom approval can take weeks; without it, messages show a random number and look like spam. |
+| 3 | WhatsApp | **Start Meta Business verification during the MVP build**; submit renewal and alert templates as soon as it is approved. | Verification and template approval take time; starting early keeps Phase 2 on schedule. |
+| 4 | Hosting | **AWS `af-south-1` (Cape Town) for everything:** EC2 app servers (Nginx + PHP-FPM), RDS MariaDB, ElastiCache Redis, S3 + CloudFront, SES. **Cloudflare in front** for DNS, WAF, DDoS protection and Turnstile. | Closest AWS region to Nairobi; one region keeps app, database and files close together and simplifies IAM. Cloudflare adds the edge security layer. |
+| 5 | Dependency container | **Home-made, explicit container.** Services are registered as factories in `config/services.php`; no reflection-based autowiring. | No extra package, no runtime reflection (faster), and every dependency is visible in one file. |
+| 6 | Map tiles | **Leaflet + MapTiler** (OpenStreetMap data), set by `MAP_TILE_URL`. The public OpenStreetMap tile server is used **only in development**. | OpenStreetMap's public tile server does not allow production app traffic. MapTiler has a free tier and fixed pricing above it; switching provider is one config value. |
+
+### Launch checklist
+
+- [ ] Apply for the SMS sender ID with Safaricom (via Africa's Talking).
+- [ ] Apply for the shared shortcode keyword.
+- [ ] Start Meta Business verification.
+- [ ] Set up SPF, DKIM and DMARC for the email domain; request SES production access.
+- [ ] Create the MapTiler account and key (restricted to the production domain).
+- [ ] Put the domain behind Cloudflare.
