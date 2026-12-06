@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }} on ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.4']
+        db: ['mysql:8.4', 'mariadb:10.6']
+
+    services:
+      db:
+        image: ${{ matrix.db }}
+        ports: ['3306:3306']
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: kodihub_test
+          MYSQL_USER: app
+          MYSQL_PASSWORD: app
+        options: >-
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --user=root --password=root --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_NAME: kodihub_test
+      DB_USER: app
+      DB_PASSWORD: app
+      DB_MIGRATOR_USER: root
+      DB_MIGRATOR_PASSWORD: root
+      REDIS_HOST: 127.0.0.1
+      RATE_STORE: redis
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: redis, gd, sodium, pdo_mysql
+          coverage: none
+
+      - uses: ramsey/composer-install@v3
+
+      - name: Lint
+        run: find app config public tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+
+      - name: Composer audit
+        run: composer audit --no-interaction
+
+      - name: PHPStan (level 8)
+        run: vendor/bin/phpstan analyse --memory-limit=512M --no-progress
+
+      - name: Wait for database
+        run: |
+          for i in $(seq 1 30); do
+            php -r 'try { new PDO(sprintf("mysql:host=%s;port=%d;dbname=%s", getenv("DB_HOST"), (int) getenv("DB_PORT"), getenv("DB_NAME")), getenv("DB_USER"), getenv("DB_PASSWORD")); exit(0); } catch (Throwable) { exit(1); }' && exit 0
+            sleep 1
+          done
+          echo "database never came up" && exit 1
+
+      - name: Database smoke (PDO connect)
+        run: |
+          php -r '$pdo = new PDO(sprintf("mysql:host=%s;port=%d;dbname=%s", getenv("DB_HOST"), (int) getenv("DB_PORT"), getenv("DB_NAME")), getenv("DB_USER"), getenv("DB_PASSWORD")); echo $pdo->query("select version()")->fetchColumn(), "\n";'
+
+      - name: PHPUnit
+        run: vendor/bin/phpunit

@@ -1,0 +1,21 @@
+/* Design tokens first, then base, components, pages. Grows in M3. */
+
+:root {
+    --brand: #0f766e;
+    --ink: #111827;
+    --muted: #6b7280;
+    --bg: #ffffff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+}
+
+.page { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem; }
+.muted { color: var(--muted); }
+a { color: var(--brand); }

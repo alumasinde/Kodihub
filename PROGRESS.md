@@ -1,0 +1,94 @@
+# KodiHub · Build Progress
+
+> Companion to `docs/DESIGN.md` (v5). Update the marker when a milestone moves.
+> ⚪ not started · 🟡 in progress or partial · 🟢 done and verified locally
+> When a row goes green, add the date and the command or flow that proved it.
+
+## Build order
+
+Each milestone depends only on the ones above it. Shared services come before the modules that call them; modules come in the order the product needs them.
+
+| # | Milestone | Produces | Done when | Status |
+|---|---|---|---|---|
+| M0 | Skeleton | `composer.json` (PSR-4 `App\`), `.env.example`, `config/*.php`, `public/index.php`, `bin/console`, PHPUnit + PHPStan config | `composer install` works, `php -S` serves a health page, PHPStan passes | 🟢 2026-12-06 |
+| M1 | Core Http | Request, Response, middleware pipeline, Router + FastRoute wiring, route middleware, HttpException | Routes dispatch; 404 and 405 return correct pages | 🟢 2026-12-06 |
+| M2 | Core Security | TrustedProxy, SecurityHeaders, RateLimiter, Csrf, Session | CSP/HSTS headers present, POST without token fails, burst of requests returns 429 | 🟢 2026-12-06 |
+| M3 | Frontend base | `base.twig`, `app.css` tokens, components (card, badge, money, icon, toast, skeleton), vendored HTMX/Alpine/Leaflet, `icons.svg` | A page renders from `base.twig`, icons show from the sprite, vendor files load with no console errors | ⚪ |
+| M4 | Database | PDO factory, `bin/console migrate`, lookup tables + seeds, core table migrations | `migrate` builds the schema; seeds fill all lookup tables | ⚪ |
+| M5 | Lookups + Support | LookupService (cached), Phone (E.164), Clock, Geo, PublicId | `+254` numbers normalize; lookups resolve by `code` without repeated queries | ⚪ |
+| M6 | Queue + Audit | `jobs` table, `JobRepository`, `Worker`, `AuditLogger` | A queued job runs via `queue:work`; an audit row is written | ⚪ |
+| M7 | Notifications | NotificationService, `notification_templates`, SmsChannel, `LogGateway` (dev) + Africa's Talking gateway, `/hooks/sms/inbound` | `send()` writes to `var/notifications.log` in dev; a curl POST to the inbound hook stores a row | ⚪ |
+| M8 | Storage | Local + MySQL drivers, `/uploads/sign` + `/uploads/complete`, ImageProcessor (type check, EXIF read then strip, WebP re-encode, phash) | An image uploads, re-encodes to WebP, serves from `/files/{key}`; EXIF is gone | ⚪ |
+| M9 | Accounts | users, roles/permissions, login codes, sessions, TOTP for staff, trust score | Full login round-trip using the code from the dev log; 5 wrong codes lock the phone | ⚪ |
+| M10 | Buildings | model, repository, service, caretaker pages | A caretaker saves a building with `POINT` location; another caretaker gets 403 editing it | ⚪ |
+| M11 | Listings | public map, listing page, `/api/listings`, `map.js`, `filters.js` | Map shows live pins only; moving the map refreshes cards + pins; move-in cost is visible on the card and the page | ⚪ |
+| M12 | FieldOps | field-agent pages, GPS-stamped onboarding, consent SMS | Agent creates building + caretaker; consent YES arrives (log in dev); listing goes live with Field verified badge | ⚪ |
+| M13 | Renewals | 7-day check, one open question per phone, `/r/{token}` link page, `reminders:send` | Reply `1` resets `last_verified_at`; reply `2` marks taken; GET on `/r/{token}` changes nothing | ⚪ |
+| M14 | Reports | report endpoint, two-report dispute, viewing-fee flag | Two `taken` reports hide the listing (`disputed`); caretaker SMS goes out; `1` restores it | ⚪ |
+| M15 | Leads | `/l/{id}/reveal`, `lead_events` | Reveal returns the phone number, writes a lead event, and 429s past the limit | ⚪ |
+| M16 | Moderation | probation queue, content filter, duplicate/phash check | A probation listing is `pending_review`; a description containing a phone number is rejected | ⚪ |
+| M17 | Admin | back office, suspend, audit views | Admin suspends a user; the action lands in `audit_logs` | ⚪ |
+| P2 | Phase 2, after launch | Places + location facts, Alerts, WhatsApp channel, EmailChannel (SES) | Out of MVP scope | ⚪ |
+
+## Local development
+
+### 1. Local domain
+
+Add to `C:\Windows\System32\drivers\etc\hosts` (run editor as admin):
+
+```
+127.0.0.1  kodihub.co.ke
+```
+
+Local runs plain HTTP on the same name; only the scheme differs from production:
+
+```
+php -S 127.0.0.1:80 -t public
+```
+
+Browse `http://kodihub.co.ke`. If port 80 is taken (IIS, another server), run on `8000` and use `http://kodihub.co.ke:8000` everywhere, `APP_URL` included.
+
+Two consequences of HTTP locally:
+
+- `SESSION_SECURE=false` and no HSTS when `APP_ENV=local`. `Secure` cookies and HSTS only work over HTTPS.
+- Once production sends HSTS, any browser that visited the real site will force HTTPS for `kodihub.co.ke`. Test in a separate browser profile then, or clear the entry via `chrome://net-internals/#hsts`.
+
+### 2. Services on this machine
+
+| Need | Options on Windows |
+|---|---|
+| PHP 8.2 + Composer | Native install; extensions: pdo_mysql, redis, gd, sodium |
+| MariaDB 10.6+ / MySQL 8 | XAMPP ships MariaDB; `docker compose up -d` gives MySQL 8.4 on `3307` + MariaDB 10.6 on `3310` |
+| Redis | `php_redis` 6.3 already enabled on XAMPP; a server already answers on `127.0.0.1:6379` (`docker compose up -d redis` maps a spare on `6380`) |
+
+CI: `.github/workflows/ci.yml` runs lint, `composer audit`, PHPStan 8 and PHPUnit on PHP 8.2 + 8.4 against both `mysql:8.4` and `mariadb:10.6` with a real Redis service.
+
+### 3. `.env` for local
+
+```
+APP_ENV=local
+APP_URL=http://kodihub.co.ke
+SESSION_SECURE=false          # local only: plain HTTP cannot carry Secure cookies
+STORAGE_DRIVER=local          # mysql to exercise the BLOB driver
+SMS_GATEWAY=log               # LogGateway appends to var/notifications.log
+EMAIL_GATEWAY=log
+MAP_TILE_URL=                 # public OSM tiles, dev only (§14 decision 6)
+TURNSTILE_SITE_KEY=1x00000000000000000000AA      # Cloudflare always-pass test pair
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+```
+
+### 4. Testing without real providers
+
+| What | How |
+|---|---|
+| Outbound SMS / email | `LogGateway` appends each Message to `var/notifications.log`; read login codes and renewal URLs from there |
+| Inbound SMS reply | `curl -X POST http://kodihub.co.ke/hooks/sms/inbound -d "from=+254712345678&text=1"` (dev allows 127.0.0.1 senders) |
+| Renewal link | Copy the `/r/{token}` URL from the log; GET shows the buttons, POST answers |
+| Queue | Terminal 2: `php bin/console queue:work`; `php bin/console reminders:send` runs the cron by hand |
+| Rate limits | Loop `curl` against an endpoint; expect `429` + `Retry-After` |
+| Real provider smoke test (later) | `cloudflared tunnel` or ngrok for a public URL, plus Africa's Talking sandbox credentials |
+
+### 5. Verification per milestone
+
+- Unit: PHPUnit. Static: PHPStan level 8. Both run in CI.
+- Each "Done when" cell above is the manual check; run it on `http://kodihub.co.ke` before flipping a row to 🟢.

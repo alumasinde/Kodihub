@@ -1,0 +1,44 @@
+name: kodihub
+
+# Local services. Docker Desktop must be running: docker compose up -d
+# Values come from .env (compose reads it automatically). XAMPP already
+# holds 3306, so containers map MySQL -> 3307 and MariaDB -> 3310 (the
+# default in .env, matching production's engine). Redis maps 6380 since a
+# Windows Redis already answers on 6379.
+
+x-db-env: &db-env
+  MYSQL_ROOT_PASSWORD: root
+  MYSQL_DATABASE: ${DB_NAME:-kodihub}
+  MYSQL_USER: ${DB_USER:-app}
+  MYSQL_PASSWORD: ${DB_PASSWORD:-app}
+  MIGRATOR_USER: ${DB_MIGRATOR_USER:-migrator}
+  MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:-migrator}
+
+services:
+  mysql:
+    image: mysql:8.4
+    ports: ["3307:3306"]
+    environment: *db-env
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+
+  mariadb:
+    image: mariadb:10.6
+    ports: ["3310:3306"]
+    environment: *db-env
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+
+  redis:
+    image: redis:7
+    ports: ["6380:6379"]
+
+  mailpit:
+    image: axllent/mailpit
+    ports: ["8025:8025", "1025:1025"]
+
+volumes:
+  mysql-data:
+  mariadb-data:

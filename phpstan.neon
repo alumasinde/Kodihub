@@ -1,0 +1,8 @@
+parameters:
+    level: 8
+    paths:
+        - app
+        - bin/console
+        - config
+        - public/index.php
+        - tests

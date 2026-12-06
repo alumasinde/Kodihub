@@ -1,6 +1,6 @@
 # KodiHub — System Design
 
-> Version 4 · 2026-12-06 · Status: design (not yet built)
+> Version 5 · 2026-12-06 · Status: design (not yet built)
 > The product name is configurable. "KodiHub" is the default value of `APP_NAME`.
 
 ---
@@ -25,7 +25,7 @@ KodiHub is a map of houses and shops for rent where every pin was confirmed vaca
 | 7-day SMS renewal | Caretaker replies "1 = vacant, 2 = taken"; a link is the fallback |
 | Move-in cost breakdown | Rent + deposit + water and power deposits + agent fee = total |
 | Renter "Report taken" | Two reports hide the listing until the caretaker confirms |
-| Trust badges | Direct, Free viewing, Field verified (strict rules, §12) |
+| Trust badges | Direct, Free viewing, Field verified (strict rules, §13) |
 | Location facts | Distances to stages and anchor businesses, worked out from mapped places |
 | Lead tracking | Call and WhatsApp taps are logged: demand data and proof for landlords |
 | Field team onboarding | Internal team signs up caretakers with GPS-stamped photos |
@@ -62,6 +62,7 @@ SMS_KEYWORD=KODI
 |---|---|
 | Language | PHP 8.2+, `declare(strict_types=1)`, PSR-4 via Composer |
 | Views | `twig/twig` (cache on in production, autoescape on) |
+| Frontend | HTMX + Alpine.js + Leaflet, vendored static files (no npm, no build step); native ES modules (§5) |
 | Routing | `nikic/fast-route` (cached route table) |
 | Config | `vlucas/phpdotenv` |
 | Database | MySQL 8 / MariaDB 10.6+ via PDO (no ORM) |
@@ -97,10 +98,11 @@ app/
   Shared/
     Lookups/              # LookupRepository, LookupService (cached)
     Storage/              # Storage interface, S3/MySQL/Local drivers, PresignedUpload, ImageProcessor
-    Notifications/        # SMS, WhatsApp, email: channels, gateways, webhooks (§8)
+    Notifications/        # SMS, WhatsApp, email: channels, gateways, webhooks (§9)
     Queue/                # Job, JobRepository, Worker
     Audit/                # AuditLogger
     Support/              # Phone (E.164), Clock, Geo, PublicId
+    View/                 # Shared Twig layout and components (§5)
   Modules/
     Accounts/             # Users, roles, permissions, login codes, TOTP, trust score
     Buildings/            # Compound/plaza: location, water, security, fibre
@@ -114,7 +116,7 @@ app/
     Alerts/               # Phase 2
     Admin/                # Back office
 config/   app.php database.php storage.php security.php messages.php modules.php services.php
-public/   index.php assets/            # The only web root
+public/   index.php assets/            # The only web root; assets = vendor/, css/, js/, icons.svg (§5)
 database/ migrations/ seeds/
 bin/      console                      # migrate, queue:work, reminders:send, storage:move
 tests/
@@ -164,7 +166,75 @@ final class Listing
 
 ---
 
-## 5. Database
+## 5. Frontend
+
+Server-rendered Twig pages enhanced with small vendored JavaScript files. There is no npm and no build step. Every page works without JavaScript first; scripts only make it faster and smoother (progressive enhancement).
+
+### Libraries (vendored, pinned, immutable)
+
+| File | Size | Purpose |
+|---|---|---|
+| `htmx.min.js` | ~14 KB | Partial page swaps, form POSTs without reloads |
+| `alpine.min.js` | ~15 KB | Local UI state: drawers, modals, tabs, galleries |
+| `leaflet.js` + `leaflet.markercluster.js` | ~40 KB | Map and pin clustering |
+
+Files live under `public/assets/vendor/{name}/{version}/` and are served with far-future cache headers. Upgrading means adding a new version directory, never editing in place. Total JS budget: under 100 KB compressed including vendor files.
+
+### Structure
+
+```
+public/assets/
+  vendor/               # pinned third-party files, immutable
+  css/app.css           # hand-written: design tokens, base, components, pages
+  js/
+    map.js              # Leaflet init, pins, debounced bbox fetch
+    filters.js          # filter chips and drawer
+    upload.js           # presigned upload with progress bar
+    ui.js               # toasts, dialogs, bottom sheet
+  icons.svg             # SVG icon sprite (Lucide set), only the icons in use
+```
+
+- Scripts load as native ES modules (`<script type="module">`) or with `defer`. Nothing is inline, so the CSP nonce (§8) is rarely needed.
+- CSS is hand-written in `app.css`, mobile-first, in this order: design tokens, base styles, components, page rules. `prefers-reduced-motion` is respected for every animation.
+
+### Components
+
+Shared Twig partials live in `Shared/View/templates/components/` (layout, card, badge, money, photo_gallery, filter_chip, icon, toast, skeleton). The `icon` component renders an `<svg><use href="/assets/icons.svg#i-{name}"/></svg>`; icons come from the sprite, never an icon font or an emoji.
+
+### Fragment convention
+
+- One URL serves both a full page and a fragment. Controllers check the `HX-Request` header and render `page.twig` or `fragments/{name}.twig`; both share the same component partials.
+- Markup comes from the server as HTML. JSON is only for data JavaScript renders itself (map pins), sent in an `HX-Trigger` response header next to the fragment.
+- `hx-boost` on internal links swaps `<body>`, so navigation feels instant and the map keeps its state.
+
+### Interaction patterns
+
+| Need | How |
+|---|---|
+| Navigation without reloads | `hx-boost` on links and forms |
+| Filter or pan refresh | Debounced `GET /api/listings`: HTML fragment for the list, pins JSON in `HX-Trigger` for `map.js` |
+| Drawer, modal, tab, lightbox | Alpine `x-data`, or a few lines of vanilla |
+| Report, reveal phone | POST returns an HTML fragment swapped into place |
+| Upload with progress | `upload.js`, `fetch` + progress after `/uploads/sign` |
+| Loading states | Skeleton components (`aria-busy` + CSS shimmer) |
+| Page transitions | View Transitions API where supported; plain navigation otherwise |
+
+### Mobile map UX
+
+- Map first. On phones the listing list sits in a bottom sheet with peek, half and full states.
+- Desktop: split view, list left, map right; hovering a card highlights its pin.
+- Photo galleries use CSS `scroll-snap`; a lightbox opens on tap.
+- The Call / WhatsApp / Report bar stays sticky on the listing page.
+
+### Rules
+
+- No npm, no bundler, no transpiler. If a modern browser cannot run the file as written, it does not ship.
+- Forms and links must work with plain GET/POST before any script touches them.
+- All JavaScript talks to the routes in §11; there are no frontend-only endpoints.
+
+---
+
+## 6. Database
 
 ### Conventions
 
@@ -250,7 +320,7 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 
 ---
 
-## 6. File storage (S3 or MySQL, switchable)
+## 7. File storage (S3 or MySQL, switchable)
 
 ```php
 interface Storage
@@ -299,7 +369,7 @@ The file goes through PHP into a temp file and runs the same checks and re-encod
 
 ---
 
-## 7. Security
+## 8. Security
 
 ### Request pipeline (middleware, in order)
 
@@ -377,7 +447,7 @@ TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth →
 
 ---
 
-## 8. Notifications (SMS, WhatsApp, email)
+## 9. Notifications (SMS, WhatsApp, email)
 
 ### What each channel is for
 
@@ -428,7 +498,7 @@ $this->notifications->send($user, 'renewal_check', ['unit' => $listing->label()]
 ### Inbound replies
 
 1. A reply arrives on `/hooks/sms/inbound` (or `/hooks/whatsapp`) and is stored in `inbound_messages`.
-2. The sender is matched to the **one open renewal** for that phone (see §9 flow B).
+2. The sender is matched to the **one open renewal** for that phone (see §10 flow B).
 3. `1` or a "Still vacant" tap confirms the listing. `2` or "Taken" marks it taken. `STOP` opts out. Anything else gets a short help reply.
 
 ### Webhook security
@@ -443,14 +513,14 @@ Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries ar
 
 ### Before launch
 
-- Register the SMS sender ID with Safaricom (can take weeks). See §13.
+- Register the SMS sender ID with Safaricom (can take weeks). See §14.
 - Get a shared shortcode with a keyword for two-way SMS. Until it is live, renewals use links only.
 - Set up SPF, DKIM and DMARC for the email domain.
 - Start Meta Business verification early for Phase 2.
 
 ---
 
-## 9. Key flows
+## 10. Key flows
 
 **A. Field team signs up a caretaker**
 1. The field agent creates a building pinned by GPS and uploads photos.
@@ -475,7 +545,7 @@ Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries ar
 
 ---
 
-## 10. Routes
+## 11. Routes
 
 ```
 GET  /                          Map
@@ -499,7 +569,7 @@ GET  /admin/…                   Admin and moderation (staff + TOTP)
 
 ---
 
-## 11. Roadmap
+## 12. Roadmap
 
 | Phase | Scope |
 |---|---|
@@ -511,7 +581,7 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 
 ---
 
-## 12. Badges
+## 13. Badges
 
 | Badge | Rule |
 |---|---|
@@ -521,7 +591,7 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 
 ---
 
-## 13. Decisions
+## 14. Decisions
 
 | # | Topic | Decision | Why |
 |---|---|---|---|

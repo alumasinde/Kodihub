@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Core\Env;
+
+$csv = static function (string $key, string $default = ''): array {
+    return array_values(array_filter(array_map('trim', explode(',', Env::string($key, $default)))));
+};
+
+return [
+    'session' => [
+        'cookie' => 'KH_SID',
+        'secure' => Env::bool('SESSION_SECURE', true),
+        'lifetime' => 604800,             // 7 days; staff get 30 min idle enforced in Accounts
+        'idle_timeout_staff' => 1800,
+        'idle_timeout_caretaker' => 604800,
+    ],
+    // CIDRs allowed to set X-Forwarded-For (Cloudflare ranges in production). Empty: trust the peer IP.
+    'trusted_proxies' => $csv('TRUSTED_PROXIES'),
+    'rate_store' => Env::string('RATE_STORE', 'file'), // file | redis
+    'csrf' => [
+        'field' => '_token',
+        'skip_prefixes' => ['/hooks/'], // provider webhooks are verified separately
+    ],
+    'login_code' => [
+        'ttl' => 300,
+        'max_attempts' => 5,
+        'lockout' => 1800, // 30 minutes
+    ],
+    'turnstile' => [
+        'site_key' => Env::string('TURNSTILE_SITE_KEY', ''),
+        'secret' => Env::string('TURNSTILE_SECRET', ''),
+    ],
+    // Policy name -> ordered list of rules. First breach wins. Scopes: ip | visitor | phone | user.
+    'rate_limits' => [
+        'default' => [
+            ['limit' => 300, 'window' => 60, 'scope' => 'ip'],
+        ],
+        'map.api' => [
+            ['limit' => 120, 'window' => 60, 'scope' => 'ip'],
+        ],
+        'login.send' => [
+            ['limit' => 1, 'window' => 60, 'scope' => 'phone'],
+            ['limit' => 5, 'window' => 3600, 'scope' => 'phone'],
+            ['limit' => 10, 'window' => 3600, 'scope' => 'ip'],
+        ],
+        'login.verify' => [
+            ['limit' => 5, 'window' => 300, 'scope' => 'ip'],
+            ['limit' => 20, 'window' => 3600, 'scope' => 'ip'],
+        ],
+        'reveal' => [
+            ['limit' => 20, 'window' => 3600, 'scope' => 'visitor'],
+        ],
+        'report' => [
+            ['limit' => 5, 'window' => 86400, 'scope' => 'visitor'],
+        ],
+        'listing.new' => [
+            ['limit' => 50, 'window' => 86400, 'scope' => 'user'], // 5/day on probation, enforced in the service
+        ],
+        'upload' => [
+            ['limit' => 30, 'window' => 3600, 'scope' => 'user'],
+        ],
+    ],
+    'webhooks' => [
+        'allowed_ips' => $csv('WEBHOOK_ALLOWED_IPS', '127.0.0.1'),
+        'secret' => Env::string('WEBHOOK_SECRET', ''),
+    ],
+];

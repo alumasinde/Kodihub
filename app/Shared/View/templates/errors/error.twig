@@ -1,0 +1,11 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ status }} · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <h1>{{ status }}</h1>
+    <p>{{ message }}</p>
+    <p><a href="/">Back to the map</a></p>
+</main>
+{% endblock %}

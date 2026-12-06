@@ -1,0 +1,88 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use App\Core\Kernel;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$basePath = dirname(__DIR__);
+
+(new Kernel($basePath))->boot();
+
+/** @var array<string, string> */
+$commands = [
+    'list' => 'Show this list',
+    'key:generate' => 'Write a fresh APP_KEY into .env',
+    'migrate' => 'Run database migrations (M4)',
+    'queue:work' => 'Run the queue worker (M6)',
+    'reminders:send' => 'Send due renewal reminders (M13)',
+    'storage:move' => 'Copy files between storage drivers (M8)',
+];
+
+/** @var string $command */
+$command = $argv[1] ?? 'list';
+
+$exit = match (true) {
+    $command === 'list' => cmd_list($commands),
+    $command === 'key:generate' => cmd_key_generate($basePath),
+    isset($commands[$command]) => cmd_todo($command),
+    default => cmd_unknown($command),
+};
+
+exit($exit);
+
+/** @param array<string, string> $commands */
+function cmd_list(array $commands): int
+{
+    echo "KodiHub console\n\n";
+    foreach ($commands as $name => $description) {
+        echo '  ' . str_pad($name, 18) . $description . "\n";
+    }
+
+    return 0;
+}
+
+function cmd_key_generate(string $basePath): int
+{
+    $envFile = $basePath . '/.env';
+
+    if (!is_file($envFile)) {
+        fwrite(STDERR, "No .env found. Copy .env.example first.\n");
+
+        return 1;
+    }
+
+    $contents = file_get_contents($envFile);
+    if ($contents === false) {
+        fwrite(STDERR, "Could not read .env\n");
+
+        return 1;
+    }
+
+    $key = sodium_bin2hex(random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES));
+
+    $contents = preg_match('/^APP_KEY=.*/m', $contents) === 1
+        ? (string) preg_replace('/^APP_KEY=.*/m', 'APP_KEY=' . $key, $contents)
+        : rtrim($contents) . "\nAPP_KEY={$key}\n";
+
+    file_put_contents($envFile, $contents);
+    echo "APP_KEY written to .env\n";
+
+    return 0;
+}
+
+function cmd_todo(string $command): int
+{
+    fwrite(STDERR, "{$command} is not implemented yet.\n");
+
+    return 1;
+}
+
+function cmd_unknown(string $command): int
+{
+    fwrite(STDERR, "Unknown command '{$command}'. Run `php bin/console list`.\n");
+
+    return 1;
+}

@@ -1,7 +1,9 @@
-.env
 /vendor/
-/storage/
-/public/uploads/
+.env
 /var/cache/
-.idea/
-.vscode/
+/var/log/
+/var/storage/
+/var/*.log
+composer.phar
+Thumbs.db
+.DS_Store
