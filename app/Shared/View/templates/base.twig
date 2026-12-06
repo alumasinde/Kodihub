@@ -4,12 +4,28 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="{{ app.color }}">
+    {# No global csrf meta: csrf_token() creates a session cookie. Forms embed the field instead. #}
     <title>{% block title %}{{ app.name }}{% endblock %}</title>
     <link rel="stylesheet" href="/assets/css/app.css">
+    <script defer src="/assets/vendor/htmx/2.0.4/htmx.min.js"></script>
+    <script defer src="/assets/vendor/alpine/3.14.9/alpine.min.js"></script>
     {% block head %}{% endblock %}
 </head>
-<body>
+<body hx-boost="true">
+    <header class="site-header">
+        <a class="brand" href="/">
+            {% include 'components/icon.twig' with { name: 'map-pin' } only %}
+            {{ app.name }}
+        </a>
+        <nav>
+            {% block nav %}{% endblock %}
+        </nav>
+    </header>
+
     {% block body %}{% endblock %}
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
     <script type="module" src="/assets/js/ui.js"></script>
 </body>
 </html>

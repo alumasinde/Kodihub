@@ -5,6 +5,31 @@
     <h1>{{ app.name }}</h1>
     <p class="tagline">{{ app.tagline }}</p>
     <p>Now verifying vacancies in {{ app.launch_area }}.</p>
-    <p class="muted">Skeleton is up. The map arrives with the Listings module.</p>
+
+    <h2>Recent listings</h2>
+    <div style="display:grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));">
+        {% include 'components/card.twig' with {
+            url: '#',
+            title: '1 Bedroom, Ruaka',
+            meta: 'Verified 2 days ago',
+            price: 18000,
+            badges: [
+                { label: 'Verified', tone: 'verified', icon: 'circle-check' },
+                { label: '1 BR', tone: 'plain', icon: 'home' },
+            ],
+        } only %}
+        {% include 'components/card.twig' with {
+            url: '#',
+            title: 'Bedsitter, Two Rivers',
+            meta: 'Verified 5 days ago',
+            price: 12500,
+            badges: [
+                { label: 'Verified', tone: 'verified', icon: 'circle-check' },
+            ],
+        } only %}
+    </div>
+
+    <h2>Loading state</h2>
+    {% include 'components/skeleton.twig' with { lines: 3, media: true } only %}
 </main>
 {% endblock %}

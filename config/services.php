@@ -55,6 +55,16 @@ return [
 
             return $session instanceof Session ? $session->csrfToken() : '';
         }));
+        // Hidden CSRF input for POST forms. Calling it starts a session, so only
+        // render it inside forms that actually submit (anonymous GETs stay cookieless).
+        $twig->addFunction(new TwigFunction('csrf_field', static function () use ($c): string {
+            $request = $c->has('request') ? $c->get('request') : null;
+            $session = $request instanceof Request ? $request->attribute('session') : null;
+            $token = $session instanceof Session ? $session->csrfToken() : '';
+
+            return '<input type="hidden" name="_token" value="' . htmlspecialchars($token, ENT_QUOTES) . '">';
+        }, ['is_safe' => ['html']]));
+
         $twig->addFunction(new TwigFunction('csp_nonce', static function () use ($c): string {
             $request = $c->has('request') ? $c->get('request') : null;
             $nonce = $request instanceof Request ? $request->attribute('csp_nonce') : null;

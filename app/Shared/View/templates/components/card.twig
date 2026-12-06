@@ -1,0 +1,21 @@
+{# Listing card. Params: url, title, meta, price, period, badges[], image (optional) #}
+{# badges: [{label, tone, icon}] #}
+<a class="card" href="{{ url }}">
+    {% if image is defined and image %}
+        <img class="card__media" src="{{ image }}" alt="" loading="lazy">
+    {% else %}
+        <div class="card__media skeleton" aria-hidden="true"></div>
+    {% endif %}
+    <div class="card__body">
+        <p class="card__title">{{ title }}</p>
+        <p class="card__meta">{{ meta }}</p>
+        <p class="card__price">{% include 'components/money.twig' with { amount: price, period: period|default('/mo') } only %}</p>
+        {% if badges is defined and badges %}
+            <div class="card__badges">
+                {% for b in badges %}
+                    {% include 'components/badge.twig' with b only %}
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+</a>

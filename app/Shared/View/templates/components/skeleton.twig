@@ -1,0 +1,7 @@
+{# Loading placeholder. Params: lines (int), media (bool) #}
+<div aria-busy="true" aria-label="Loading">
+    {% if media|default(false) %}<div class="skeleton skeleton--media"></div>{% endif %}
+    {% for i in 1..(lines|default(3)) %}
+        <div class="skeleton skeleton--text" style="width: {{ random(range(60, 100)) }}%"></div>
+    {% endfor %}
+</div>

@@ -1,0 +1,2 @@
+{# Money. Params: amount (int, KES), period (optional suffix e.g. '/mo') #}
+<span class="money mono">KES {{ amount|number_format(0, '.', ',') }}{% if period is defined and period %}<span class="money__period"> {{ period }}</span>{% endif %}</span>

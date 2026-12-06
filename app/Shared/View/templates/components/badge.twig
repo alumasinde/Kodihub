@@ -1,0 +1,7 @@
+{# Status badge. Params: label, tone (verified|warn|danger|ok|plain), icon (optional) #}
+<span class="badge badge--{{ tone|default('plain') }}">
+    {%- if icon is defined and icon -%}
+        {% include 'components/icon.twig' with { name: icon } only %}
+    {%- endif -%}
+    {{ label }}
+</span>

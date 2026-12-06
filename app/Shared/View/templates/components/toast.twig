@@ -1,0 +1,5 @@
+{# Server-rendered toast (e.g. inside an HTMX fragment). Params: message, tone (ok|err) #}
+<div class="toast toast--{{ tone|default('ok') }}" role="status" data-autodismiss="4000">
+    {% include 'components/icon.twig' with { name: tone|default('ok') == 'err' ? 'triangle-alert' : 'circle-check' } only %}
+    <span>{{ message }}</span>
+</div>

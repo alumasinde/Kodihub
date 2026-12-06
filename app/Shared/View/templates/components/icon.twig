@@ -1,0 +1,3 @@
+{# Icon from the sprite. Usage: include 'components/icon.twig' with { name: 'map-pin' } #}
+{# Optional: class, label (accessibility; icon is aria-hidden without it) #}
+<svg class="icon {{ class|default('') }}" {% if label is defined and label %}role="img" aria-label="{{ label }}"{% else %}aria-hidden="true"{% endif %}><use href="/assets/icons.svg#i-{{ name }}"/></svg>
