@@ -62,7 +62,7 @@ final class BuildingsController
         return $this->page('pages/my/building-form.twig', [
             'building' => null,
             'fibre_selected' => [],
-            'areas' => $this->areas->selectable(),
+            'area_groups' => $this->areas->pickerGroups(),
             'map_center' => $this->mapCenter,
             'tile_url' => $this->mapTileUrl,
         ]);
@@ -88,7 +88,7 @@ final class BuildingsController
             'fibre_selected' => $building->fibreProviderIds,
             'saved' => $request->input('saved') === '1',
             'pin_outside' => $request->input('pin') === 'outside',
-            'areas' => $this->areas->selectable(),
+            'area_groups' => $this->areas->pickerGroups(),
             'map_center' => $this->mapCenter,
             'tile_url' => $this->mapTileUrl,
         ]);

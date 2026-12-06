@@ -26,7 +26,7 @@ final class AreasDatabaseTest extends DatabaseTestCase
     {
         $labels = array_map(static fn ($a): string => $a->label(), $this->areas()->selectable());
 
-        foreach (['Ruaka, Kiambu', 'Rosslyn, Nairobi', 'Two Rivers, Nairobi'] as $label) {
+        foreach (['Ruaka, Kiambu', 'Rosslyn, Gigiri', 'Two Rivers, Gigiri', 'Zimmerman, Roysambu', 'Kahawa Sukari, Ruiru'] as $label) {
             self::assertContains($label, $labels);
         }
         self::assertNotContains('Kiambu', $labels, 'counties are not pickable');
@@ -37,11 +37,39 @@ final class AreasDatabaseTest extends DatabaseTestCase
         $twoRivers = $this->areas()->findBySlug('two-rivers');
 
         self::assertNotNull($twoRivers);
-        self::assertSame('town', $twoRivers->level);
-        self::assertSame('Nairobi', $twoRivers->parentName);
+        self::assertSame('estate', $twoRivers->level);
+        self::assertSame('Gigiri', $twoRivers->parentName);
         self::assertTrue($twoRivers->contains(new GeoPoint(-1.2105, 36.7950)));
         self::assertNull($this->areas()->findBySlug("ruaka' OR '1'='1"));
         self::assertNull($this->areas()->findBySlug('nowhere'));
+    }
+
+    public function testAliasesResolveToTheirArea(): void
+    {
+        $hit = $this->areas()->resolveSlug('kitusuru');
+        self::assertNotNull($hit);
+        self::assertSame('kitisuru', $hit['area']->slug);
+        self::assertTrue($hit['isAlias']);
+
+        $own = $this->areas()->resolveSlug('kitisuru');
+        self::assertFalse($own['isAlias'] ?? true);
+        self::assertNull($this->areas()->resolveSlug('atlantis'));
+        self::assertNull($this->areas()->resolveSlug('Kitusuru'), 'slugs are lowercase only');
+    }
+
+    public function testPickerGroupsEachAreaWithItsEstatesAndSearchableAliases(): void
+    {
+        $groups = $this->areas()->pickerGroups();
+        $byLabel = array_column($groups, 'options', 'label');
+
+        self::assertArrayHasKey('Ruiru — Kiambu', $byLabel);
+        self::assertSame('ruiru', $byLabel['Ruiru — Kiambu'][0]['slug'], 'the area itself comes first');
+        $kimbo = array_values(array_filter($byLabel['Ruiru — Kiambu'], static fn (array $o): bool => $o['slug'] === 'kimbo'));
+        self::assertNotEmpty($kimbo);
+        self::assertStringContainsString('githurai kimbo', $kimbo[0]['search']);
+
+        $counties = array_map(static fn (array $g): string => explode(' — ', $g['label'])[1], $groups);
+        self::assertSame(['Nairobi', 'Kiambu'], array_values(array_unique($counties)), 'grouped by county, in catalog order');
     }
 
     public function testTheDatabaseRejectsBadSlugsAndHalfCentres(): void

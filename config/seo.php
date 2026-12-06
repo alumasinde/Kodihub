@@ -42,4 +42,26 @@ return [
 
     // A taken listing stays up (noindex) this long, then returns 410.
     'taken_grace_days' => 30,
+
+    // Area directory: database/data/areas.json -> `areas:geocode` -> `areas:seed`.
+    'areas' => [
+        'catalog' => dirname(__DIR__) . '/database/data/areas.json',
+        'seed' => dirname(__DIR__) . '/database/seeds/020_areas.sql',
+        // Circle used by the "pin outside the area" warning, by OpenStreetMap place type.
+        'radius_by_place' => [
+            'city' => 8000, 'town' => 4000, 'village' => 1500, 'suburb' => 1800, 'quarter' => 1200,
+            'neighbourhood' => 900, 'residential' => 700, 'hamlet' => 600, 'isolated_dwelling' => 400,
+            // Ward boundaries are big; 'approximate' = averaged bus stops / addresses; 'manual' = set by hand.
+            'ward' => 2500, 'approximate' => 800, 'manual' => 1500,
+        ],
+        'radius_by_level' => ['town' => 3000, 'estate' => 1200],
+        // Estates further than this from their parent area are rejected as wrong matches.
+        'max_estate_km' => 20,
+        // https://operations.osmfoundation.org/policies/nominatim/: <= 1 request/s, identify the app.
+        'nominatim' => [
+            'endpoint' => 'https://nominatim.openstreetmap.org/search',
+            'user_agent' => 'KodiHub area directory import',
+            'delay_ms' => 1100,
+        ],
+    ],
 ];

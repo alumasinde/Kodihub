@@ -277,7 +277,7 @@ CREATE TABLE listing_statuses (
 | `report_reasons` | taken, viewing_fee, fake_photos, wrong_price, scam |
 | `storage_drivers` | s3, mysql, local |
 | `upload_statuses` | pending, uploaded, processing, ready, failed |
-| `area_levels` | county, town, estate |
+| `area_levels` | county, town ("Town / area": also Nairobi areas such as Westlands), estate |
 | `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
 
 In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` loads all lookup tables at most once per request and caches them in Redis (production, shared by all servers) or a JSON file (`LOOKUP_CACHE=file`, one server). Run `php bin/console lookups:clear` after editing a lookup table; `seed` does it automatically.
@@ -291,7 +291,8 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 | `login_codes` | phone_e164, code_hash, expires_at, attempts, ip_hash |
 | `sessions` | id, user_id, ip_hash, user_agent_hash, last_seen_at, expires_at |
 | `consents` | user_id, purpose, channel, given_at, withdrawn_at |
-| `areas` | slug (unique, URL-safe CHECK), name (unique per parent), parent_id, area_level_id, centre_lat + centre_lng (plain decimals: few rows, no spatial index, and seeds stay engine-neutral), radius_m, guide (admin-written text), sort_order, is_active (§15) |
+| `areas` | slug (unique, URL-safe CHECK), name (unique per parent), parent_id, area_level_id, centre_lat + centre_lng (plain decimals: few rows, no spatial index, and seeds stay engine-neutral), radius_m, osm_ref (where the centre came from), guide (admin-written text), sort_order, is_active, is_managed (from `database/data/areas.json`) (§15) |
+| `area_aliases` | area_id, name, slug (unique; shares the namespace with area slugs, so alias URLs can 301), is_managed (§15) |
 | `buildings` | public_id, name, `location POINT SRID 4326` + SPATIAL INDEX, area_id (replaces free-text `area`), street, caretaker_user_id, water_source_id, water_days_per_week, has_gate, has_guard, has_cctv, has_parking |
 | `building_fibre_providers` | building_id, fibre_provider_id |
 | `building_place_distances` | building_id, place_type_id, place_id, distance_m |
@@ -639,6 +640,8 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 - [ ] Verify the domain in Google Search Console and Bing Webmaster Tools; submit `/sitemap.xml`.
 - [ ] Confirm staging serves `Disallow: /` and `X-Robots-Tag: noindex` before it is reachable from the internet.
 - [ ] Write the first area guides (Ruaka, Rosslyn, Two Rivers) by hand.
+- [ ] Field team checks every `approximate` area centre and adds the `unresolved` estates (`php bin/console areas:check` lists them).
+- [ ] "© OpenStreetMap contributors" credit in the footer (ODbL, for the area data).
 - [ ] Cron: `php bin/console seo:refresh` hourly.
 
 ---
@@ -722,9 +725,27 @@ Every link on the homepage comes from data, so empty pages are never linked.
 
 ### Areas
 
-- An `areas` table replaces the free-text `buildings.area`, as a hierarchy: county → town → estate. Seeded with Kiambu › Ruaka (with its estates), Nairobi › Rosslyn, and Two Rivers.
-- The building form picks from a list, and the area's centre and radius check that the GPS pin agrees.
-- `config/seo.php` holds the vocabulary: per category, its URL slug, singular and plural names, wording (for rent / to let) and group.
+- **Coverage: all of Nairobi and Kiambu counties.** The map opens on Ruaka (`MAP_CENTER`), but a caretaker anywhere in the two counties can list. Field work still starts in the launch corridor.
+- **Hierarchy:** county → area (hub: Ruaka, Ruiru, Westlands, Kasarani…) → estate (Kamakis, Zimmerman, Kitisuru…). It is one `areas` table with `parent_id`. A county is just a level; sub-counties can be added as another level later. People search by town and estate, not sub-county.
+- **Source of truth: `database/data/areas.json`.** People edit the names, the grouping and the aliases there. The pipeline:
+  1. `php bin/console areas:check` finds slug clashes, alias clashes and unsafe names.
+  2. `php bin/console areas:geocode` fills each centre from OpenStreetMap (Nominatim, at most 1 request a second, with an identifying User-Agent).
+  3. `php bin/console areas:seed` writes `database/seeds/020_areas.sql`.
+  4. `php bin/console seed` loads it. A unit test fails if the seed is out of date with the JSON.
+- **Geocoding never guesses.** A hit must carry the place's name (or an alias), sit in the right county, and, for an estate, lie within 20 km of its parent area.
+  - Ward boundaries are typed `ward`, with a 2.5 km radius.
+  - Estates that exist on OSM only as bus stops or shop addresses ("Naivas, Kamakis") get an averaged centre, typed `approximate`. That fallback only counts points within 8 km of the parent area.
+  - Anything else is recorded as `unresolved` and left out of the seed until someone adds a `query` override or a `manual` centre. A manual centre is never overwritten by later geocoding.
+- **Re-seeding** updates managed areas in place, so ids stay and buildings keep their link. It deactivates managed areas that were dropped from the file, and rewrites managed aliases. It never touches area guides or admin-added areas and aliases.
+- **Aliases** are hand-written (Kitusuru, CBD, Githurai Kimbo) plus OpenStreetMap alt names. Alias slugs share one namespace with area slugs, so a landing page can 301 from an alias (`AreaRepository::resolveSlug`).
+- **The building form** picks from a select grouped by area. A type-to-filter box searches names, parent areas and aliases. A pin outside the chosen area's circle is saved but flagged.
+- **Corrections to the source list used to build the catalog:**
+  - Gatanga, Ithanga, Kigoro and Kakuzi are Murang'a; Joska, Syokimau and Mlolongo are Machakos.
+  - Rosslyn, Two Rivers and Runda are Nairobi.
+  - Roads (Ngong Road, Waiyaki Way…) and malls are landmarks for Places and S3, not areas.
+  - Duplicate names get explicit slugs (`majengo-thika`, `madaraka-thika`).
+- **Licence:** centres and OSM aliases are OpenStreetMap data (ODbL). The site credits "© OpenStreetMap contributors" wherever it shows maps or area data.
+- `config/seo.php` holds the vocabulary (per category: its URL slug, names, wording and group) and the area pipeline settings (radii, Nominatim endpoint).
 
 ### Milestones
 

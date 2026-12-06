@@ -47,12 +47,18 @@
 
             <div class="field">
                 <label for="f-area">Area</label>
+                <input id="f-area-filter" type="search" placeholder="Type to filter, e.g. Kamakis or Kitusuru" autocomplete="off" hidden>
                 <select id="f-area" name="area" required>
-                    <option value="">Choose the area</option>
-                    {% for a in areas %}
-                        <option value="{{ a.slug }}" {% if building and building.areaId == a.id %}selected{% endif %}>{{ a.label() }}</option>
+                    <option value="">Choose the estate or area</option>
+                    {% for g in area_groups %}
+                        <optgroup label="{{ g.label }}">
+                            {% for o in g.options %}
+                                <option value="{{ o.slug }}" data-search="{{ o.search }}" {% if building and building.areaId == o.id %}selected{% endif %}>{{ o.label }}</option>
+                            {% endfor %}
+                        </optgroup>
                     {% endfor %}
                 </select>
+                <p class="muted u-mt-2">Not listed? Pick the nearest area; the team adds estates on request.</p>
             </div>
 
             <div class="field">
@@ -110,6 +116,26 @@
 {% block scripts %}
 <script nonce="{{ csp_nonce() }}">
 document.addEventListener('DOMContentLoaded', () => {
+    // Area filter: matches names, parent areas and aliases; works as a plain select without JS.
+    const areaFilter = document.getElementById('f-area-filter');
+    const areaSelect = document.getElementById('f-area');
+    if (areaFilter && areaSelect) {
+        areaFilter.hidden = false;
+        areaFilter.addEventListener('input', () => {
+            const q = areaFilter.value.trim().toLowerCase();
+            areaSelect.querySelectorAll('optgroup').forEach((group) => {
+                let shown = 0;
+                group.querySelectorAll('option').forEach((opt) => {
+                    const hit = q === '' || opt.dataset.search.includes(q) || group.label.toLowerCase().includes(q);
+                    opt.hidden = !hit;
+                    opt.disabled = !hit && !opt.selected;
+                    if (hit) shown++;
+                });
+                group.hidden = shown === 0;
+            });
+        });
+    }
+
     const el = document.getElementById('pin-map');
     if (!el || typeof L === 'undefined') return;
 

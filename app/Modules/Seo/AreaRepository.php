@@ -50,6 +50,77 @@ final class AreaRepository
         return $stmt === false ? [] : array_values(array_map($this->hydrate(...), $stmt->fetchAll(PDO::FETCH_ASSOC)));
     }
 
+    /**
+     * An area by its own slug or by an alias slug ("kitusuru" -> Kitisuru). isAlias tells
+     * a landing page to 301 to the area's own URL.
+     *
+     * @return array{area: Area, isAlias: bool}|null
+     */
+    public function resolveSlug(string $slug): ?array
+    {
+        if (!Slug::isValid($slug)) {
+            return null;
+        }
+        $area = $this->one('a.slug = :v', $slug);
+        if ($area !== null) {
+            return ['area' => $area, 'isAlias' => false];
+        }
+        $area = $this->one('a.id = (SELECT x.area_id FROM area_aliases x WHERE x.slug = :v)', $slug);
+
+        return $area === null ? null : ['area' => $area, 'isAlias' => true];
+    }
+
+    /** @return array<int, list<string>> Area id => alias names, for search. */
+    public function aliasNames(): array
+    {
+        $stmt = $this->db()->query('SELECT area_id, name FROM area_aliases ORDER BY name');
+        $out = [];
+        foreach ($stmt === false ? [] : $stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[(int) $row['area_id']][] = (string) $row['name'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The building form's picker: one group per area (hub) with the hub first, then its
+     * estates; groups ordered by county, then the catalog's order. `search` holds the
+     * lowercased name, parent and aliases for the type-to-filter box.
+     *
+     * @return list<array{label: string, options: list<array{slug: string, label: string, search: string, id: int}>}>
+     */
+    public function pickerGroups(): array
+    {
+        $aliases = $this->aliasNames();
+        $option = static fn (Area $a, string $label): array => [
+            'slug' => $a->slug,
+            'label' => $label,
+            'search' => mb_strtolower(implode(' ', [$a->name, $a->parentName ?? '', ...($aliases[$a->id] ?? [])])),
+            'id' => $a->id,
+        ];
+
+        $groups = [];
+        $estates = [];
+        foreach ($this->selectable() as $area) {
+            if ($area->level === 'estate' && $area->parentId !== null) {
+                $estates[$area->parentId][] = $area;
+            } elseif ($area->level === 'town') {
+                $groups[$area->id] = ['town' => $area, 'county' => $area->parentName ?? ''];
+            }
+        }
+
+        $out = [];
+        foreach ($groups as $id => ['town' => $town, 'county' => $county]) {
+            $options = [$option($town, $town->name . ' (all of it)')];
+            foreach ($estates[$id] ?? [] as $estate) {
+                $options[] = $option($estate, $estate->name);
+            }
+            $out[] = ['label' => $town->name . ' — ' . $county, 'options' => $options];
+        }
+
+        return $out;
+    }
+
     /** @return list<Area> Every area, active or not, parents before children. */
     public function all(): array
     {
