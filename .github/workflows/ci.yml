@@ -55,7 +55,7 @@ jobs:
       RATE_STORE: redis
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: shivammathur/setup-php@v2
         with:

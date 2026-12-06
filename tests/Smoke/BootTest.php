@@ -15,6 +15,9 @@ final class BootTest extends TestCase
 
     protected function setUp(): void
     {
+        $_ENV['APP_URL'] = 'http://kodihub.co.ke';
+        putenv('APP_URL=http://kodihub.co.ke');
+
         $this->kernel = new Kernel(dirname(__DIR__, 2));
         $this->kernel->boot();
     }
