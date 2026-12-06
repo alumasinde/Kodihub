@@ -1,5 +1,8 @@
-// ui.js — toasts, dialogs, bottom sheet. No dependencies; loaded as a module.
+// ui.js — toasts, dialogs, bottom sheet. No dependencies; loaded via boot.js.
 // Server markup works without this file; everything here is enhancement.
+// Listeners sit on document/documentElement: hx-boost swaps body content, and
+// delegated handlers keep working across navigations.
+import { scan } from './dom.js';
 
 const toastRoot = () => document.getElementById('toasts');
 
@@ -34,12 +37,12 @@ new MutationObserver((muts) => {
             node.querySelectorAll?.('.toast[data-autodismiss]').forEach(dismiss);
         }
     }
-}).observe(document.body, { childList: true, subtree: true });
+}).observe(document.documentElement, { childList: true, subtree: true });
 
 document.querySelectorAll('.toast[data-autodismiss]').forEach(dismiss);
 
 // Server can push a toast via HX-Trigger: {"toast": {"message": "...", "tone": "ok"}}
-document.body.addEventListener('htmx:afterRequest', (e) => {
+document.addEventListener('htmx:afterRequest', (e) => {
     const hdr = e.detail.xhr?.getResponseHeader('HX-Trigger');
     if (!hdr) return;
     try {
@@ -50,14 +53,20 @@ document.body.addEventListener('htmx:afterRequest', (e) => {
 });
 
 /** Bottom sheet: click the handle to cycle peek -> half -> full. */
-export function initSheet(el) {
+function initSheet(el) {
+    if (el.dataset.boot === 'sheet') return;
+    el.dataset.boot = 'sheet';
     const states = ['peek', 'half', 'full'];
     el.addEventListener('click', (e) => {
         if (!e.target.closest('.sheet__handle')) return;
         const cur = el.dataset.state || 'peek';
-        const next = states[(states.indexOf(cur) + 1) % states.length];
-        el.dataset.state = next;
+        el.dataset.state = states[(states.indexOf(cur) + 1) % states.length];
     });
+}
+
+/** Init every .sheet inside the swapped root (boot.js calls this on each htmx:load). */
+export function initSheets(root = document) {
+    for (const el of scan(root, '.sheet')) initSheet(el);
 }
 
 /** Modal helper: <dialog class="modal"> opened by [data-modal-open="#id"]. */
@@ -70,5 +79,3 @@ document.addEventListener('click', (e) => {
     const closer = e.target.closest('[data-modal-close]');
     if (closer) closer.closest('dialog')?.close();
 });
-
-document.querySelectorAll('.sheet').forEach(initSheet);

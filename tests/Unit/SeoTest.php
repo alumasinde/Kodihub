@@ -41,7 +41,7 @@ final class SeoTest extends TestCase
 
     private function ruaka(): Area
     {
-        return new Area(3, 1, 'town', 'ruaka', 'Ruaka', 'Kiambu', new GeoPoint(-1.2068, 36.7787), 2500, null, true);
+        return new Area(3, 1, 'town', 'ruaka', 'Ruaka', 'Kiambu', 'kiambu', new GeoPoint(-1.2068, 36.7787), 2500, null, true);
     }
 
     public function testSlugsAreLowercaseAsciiWithSingleHyphens(): void
@@ -68,12 +68,12 @@ final class SeoTest extends TestCase
         self::assertTrue($ruaka->contains(new GeoPoint(-1.2009, 36.7820)));
         self::assertFalse($ruaka->contains(new GeoPoint(-1.2921, 36.8219)), 'Nairobi CBD is not in Ruaka');
 
-        $county = new Area(1, null, 'county', 'kiambu', 'Kiambu', null, null, null, null, true);
+        $county = new Area(1, null, 'county', 'kiambu', 'Kiambu', null, null, null, null, null, true);
         self::assertSame('Kiambu', $county->label());
         self::assertFalse($county->isSelectable());
         self::assertNull($county->contains(new GeoPoint(-1.2, 36.8)), 'no centre, no verdict');
 
-        $closed = new Area(4, 1, 'estate', 'old', 'Old', 'Ruaka', null, null, null, false);
+        $closed = new Area(4, 1, 'estate', 'old', 'Old', 'Ruaka', 'ruaka', null, null, null, false);
         self::assertFalse($closed->isSelectable());
     }
 

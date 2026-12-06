@@ -37,7 +37,12 @@ use App\Modules\Listings\Http\MyListingsController;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
 use App\Modules\Seo\AreaRepository;
+use App\Modules\Seo\Http\SeoController;
+use App\Modules\Seo\SeoPageRepository;
+use App\Modules\Seo\SeoPageResolver;
+use App\Modules\Seo\SeoRefresh;
 use App\Modules\Seo\SeoVocabulary;
+use App\Modules\Seo\Sitemap;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Http\CurlHttpClient;
 use App\Shared\Http\HttpClient;
@@ -80,7 +85,9 @@ use App\Shared\Support\Clock;
 use App\Shared\Support\Geo\SpatialSql;
 use App\Shared\Support\PublicId;
 use App\Shared\Support\SystemClock;
+use App\Shared\View\JsonScript;
 use Twig\Environment;
+use Twig\TwigFilter;
 use Twig\TwigFunction;
 
 // Explicit factories; every dependency of the app is visible in this one file.
@@ -124,6 +131,9 @@ return [
 
             return '<input type="hidden" name="_token" value="' . htmlspecialchars($token, ENT_QUOTES) . '">';
         }, ['is_safe' => ['html']]));
+
+        // <script type="application/json">{{ data|json_script }}</script>: safe, parseable JSON.
+        $twig->addFilter(new TwigFilter('json_script', [JsonScript::class, 'encode'], ['is_safe' => ['html']]));
 
         $twig->addFunction(new TwigFunction('csp_nonce', static function () use ($c): string {
             $request = $c->has('request') ? $c->get('request') : null;
@@ -182,6 +192,75 @@ return [
         assert($lookups instanceof LookupService);
 
         return new SeoVocabulary($c->get('config')->section('seo'), $lookups);
+    },
+
+    'seo.pages' => static function (Container $c): SeoPageRepository {
+        return new SeoPageRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'seo.resolver' => static fn (Container $c): SeoPageResolver => new SeoPageResolver(
+        $c->get('seo.vocabulary'),
+        $c->get('seo.areas'),
+    ),
+
+    'seo.refresh' => static function (Container $c): SeoRefresh {
+        $seo = $c->get('config')->section('seo');
+        $gate = is_array($seo['index'] ?? null) ? $seo['index'] : [];
+
+        return new SeoRefresh(
+            static function () use ($c): PDO {
+                $db = $c->get('db');
+                assert($db instanceof PDO);
+
+                return $db;
+            },
+            $c->get('seo.vocabulary'),
+            $c->get('seo.areas'),
+            $c->get('seo.pages'),
+            (int) ($gate['min_live'] ?? 3),
+            (int) ($gate['drop_after_days'] ?? 14),
+        );
+    },
+
+    'seo.sitemap' => static function (Container $c): Sitemap {
+        return new Sitemap(
+            static function () use ($c): PDO {
+                $db = $c->get('db');
+                assert($db instanceof PDO);
+
+                return $db;
+            },
+            $c->get('seo.vocabulary'),
+            $c->get('seo.areas'),
+            $c->get('seo.pages'),
+        );
+    },
+
+    'controller.seo' => static function (Container $c): SeoController {
+        $config = $c->get('config');
+        $kernel = $c->get(Kernel::class);
+        assert($kernel instanceof Kernel);
+
+        return new SeoController(
+            $c->get('view'),
+            $c->get('seo.resolver'),
+            $c->get('seo.vocabulary'),
+            $c->get('seo.areas'),
+            $c->get('seo.pages'),
+            $c->get('listings.repository'),
+            $c->get('seo.sitemap'),
+            $c->get('clock'),
+            rtrim($config->string('app.url'), '/'),
+            $config->string('app.env'),
+            $kernel->basePath() . '/var/cache/sitemap.xml',
+            $config->string('app.map.center', '-1.2085,36.7880'),
+            $config->string('app.map.tile_url'),
+        );
     },
 
     // Audit rows join the caller's transaction (same connection).
@@ -539,6 +618,7 @@ return [
             str_starts_with($config->string('app.url'), 'https://'),
             is_string($host) ? $host : '',
             $config->string('security.turnstile.site_key') !== '',
+            $config->string('app.env') !== 'production',
         );
     },
 
@@ -723,11 +803,16 @@ return [
             $c->get('view'),
             $c->get('listings.repository'),
             $c->get('buildings.repository'),
+            $c->get('seo.pages'),
+            $c->get('seo.areas'),
+            $c->get('seo.vocabulary'),
             $c->get('lookups'),
             $c->get('hasher'),
             $c->get('clock'),
             $config->string('app.map.center', '-1.2085,36.7880'),
             $config->string('app.map.tile_url'),
+            rtrim($config->string('app.url'), '/'),
+            (int) ($config->section('seo')['taken_grace_days'] ?? 30),
         );
     },
 

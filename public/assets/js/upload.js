@@ -1,5 +1,6 @@
 // Photo upload: sign -> send file (with progress) -> complete -> poll until processed.
 // The same calls work for every storage driver; with S3 the "send" step goes to the bucket.
+import { scan } from './dom.js';
 //
 //   import { uploadPhoto } from '/assets/js/upload.js';
 //   const photo = await uploadPhoto(file, { csrf, onProgress: (pct) => … });
@@ -72,8 +73,17 @@ export async function uploadPhoto(file, { csrf, onProgress = () => {} } = {}) {
     return state;
 }
 
-// Wires every <form data-photo-upload> on the page (used by the dev test page; Listings reuse it).
-for (const form of document.querySelectorAll('form[data-photo-upload]')) {
+// Wires every <form data-photo-upload> inside a swapped root (dev test page; boot.js
+// calls this on each htmx:load, and the dev page also loads this file directly).
+export function initDevUploads(root = document) {
+    for (const form of scan(root, 'form[data-photo-upload]')) {
+        if (form.dataset.boot) continue;
+        form.dataset.boot = 'dev-upload';
+        wireForm(form);
+    }
+}
+
+function wireForm(form) {
     const input = form.querySelector('input[type=file]');
     const bar = form.querySelector('progress');
     const out = form.querySelector('[data-result]');

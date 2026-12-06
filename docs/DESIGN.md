@@ -205,7 +205,7 @@ Shared Twig partials live in `Shared/View/templates/components/` (layout, card, 
 ### Fragment convention
 
 - One URL serves both a full page and a fragment. Controllers check the `HX-Request` header and render `page.twig` or `fragments/{name}.twig`; both share the same component partials.
-- Markup comes from the server as HTML. JSON is only for data JavaScript renders itself (map pins), sent in an `HX-Trigger` response header next to the fragment.
+- Markup comes from the server as HTML. JSON is only for data JavaScript renders itself (map pins): a `<script type="application/json">` on page load (encoded with the `json_script` filter), and a hidden `#pins-update[data-pins]` element inside each list fragment. Not a response header (300 pins overflow proxy header limits) and not a `<script>` in the fragment (htmx drops those while `allowScriptTags` is off).
 - `hx-boost` on internal links swaps `<body>`, so navigation feels instant and the map keeps its state.
 
 ### Interaction patterns
@@ -213,7 +213,7 @@ Shared Twig partials live in `Shared/View/templates/components/` (layout, card, 
 | Need | How |
 |---|---|
 | Navigation without reloads | `hx-boost` on links and forms |
-| Filter or pan refresh | Debounced `GET /api/listings`: HTML fragment for the list, pins JSON in `HX-Trigger` for `map.js` |
+| Filter or pan refresh | Debounced `GET /api/listings`: HTML fragment for the list (≤60 cards, "Showing N of M" note), pins (≤300) in `#pins-update[data-pins]` for `map.js`; the bbox is capped at 1° around its centre |
 | Drawer, modal, tab, lightbox | Alpine `x-data`, or a few lines of vanilla |
 | Report, reveal phone | POST returns an HTML fragment swapped into place |
 | Upload with progress | `upload.js`, `fetch` + progress after `/uploads/sign` |

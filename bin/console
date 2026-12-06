@@ -50,9 +50,11 @@ $commands = [
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
     'seo:check'        => 'Check config/seo.php against the category and kind lookups',
+    'seo:refresh'      => 'Recount live listings per type + area, apply the index gate, rebuild sitemap.xml',
     'areas:check'      => 'Check database/data/areas.json (slugs, aliases, names)',
     'areas:geocode'    => 'Fill area centres from OpenStreetMap (Nominatim, 1 req/s) [--retry: misses again] [--refresh: all] [--only=slug]',
     'areas:seed'       => 'Write database/seeds/020_areas.sql from the area catalog (then run seed)',
+    'demo:seed'        => 'Dev only: demo caretakers, buildings and listings with photos [--count=140] [--reset] [--no-photos]',
 ];
 
 /** @var string $command */
@@ -74,9 +76,11 @@ $exit = match (true) {
     $command === 'storage:move' => cmd_storage_move($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')),
     $command === 'uploads:prune' => cmd_uploads_prune($kernel),
     $command === 'seo:check' => cmd_seo_check($kernel),
+    $command === 'seo:refresh' => cmd_seo_refresh($kernel),
     $command === 'areas:check' => cmd_areas_check($kernel),
     $command === 'areas:geocode' => cmd_areas_geocode($kernel, array_slice($argv, 2)),
     $command === 'areas:seed' => cmd_areas_seed($kernel),
+    $command === 'demo:seed' => cmd_demo_seed($kernel, array_slice($argv, 2)),
     $command === 'notify:test' => cmd_notify_test($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? 'test')),
     $command === 'user:create' => cmd_user_create($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
@@ -543,6 +547,26 @@ function area_catalog(Kernel $kernel): App\Modules\Seo\Catalog\AreaCatalog
     return App\Modules\Seo\Catalog\AreaCatalog::load($kernel->config()->string('seo.areas.catalog'));
 }
 
+/** Hourly cron (design §15): recount live listings, apply the index gate, rebuild the sitemap. */
+function cmd_seo_refresh(Kernel $kernel): int
+{
+    $c = $kernel->container();
+    $refresh = $c->get('seo.refresh');
+    $sitemap = $c->get('seo.sitemap');
+    assert($refresh instanceof App\Modules\Seo\SeoRefresh && $sitemap instanceof App\Modules\Seo\Sitemap);
+
+    $clock = $c->get('clock');
+    assert($clock instanceof Clock);
+    $now = $clock->now();
+
+    $written = $refresh->run($now);
+    $file = $kernel->basePath() . '/var/cache/sitemap.xml';
+    $urls = $sitemap->build(rtrim($kernel->config()->string('app.url'), '/'), $now, $file);
+    echo "seo_pages refreshed ({$written} pairs); sitemap.xml rebuilt ({$urls} urls).\n";
+
+    return 0;
+}
+
 /** Exit 1 on slug clashes, alias clashes or unsafe names; lists estates still without a centre. */
 function cmd_areas_check(Kernel $kernel): int
 {
@@ -650,6 +674,55 @@ function cmd_areas_seed(Kernel $kernel): int
         return 1;
     }
     echo 'Wrote ' . basename($file) . ". Run `php bin/console seed` to load it.\n";
+
+    return 0;
+}
+
+/** @param list<string> $args */
+function cmd_demo_seed(Kernel $kernel, array $args): int
+{
+    // Demo rows must never reach a real database: refuse anything but local/dev/testing.
+    $env = $kernel->config()->string('app.env');
+    if (!in_array($env, ['local', 'development', 'dev', 'testing'], true)) {
+        fwrite(STDERR, "demo:seed refuses to run when APP_ENV={$env}.\n");
+
+        return 1;
+    }
+
+    $count = (int) (option($args, 'count') ?? '140');
+    $c = $kernel->container();
+    $db = $c->get('db');
+    $storage = $c->get('storage');
+    $lookups = $c->get('lookups');
+    $clock = $c->get('clock');
+    assert($db instanceof PDO && $storage instanceof App\Shared\Storage\Storage && $lookups instanceof LookupService && $clock instanceof Clock);
+    $areas = $c->get('seo.areas');
+    $spatial = $c->get('spatial');
+    $publicIds = $c->get('public_id');
+    assert($areas instanceof App\Modules\Seo\AreaRepository && $spatial instanceof App\Shared\Support\Geo\SpatialSql && $publicIds instanceof App\Shared\Support\PublicId);
+
+    $seeder = new App\Shared\Demo\DemoSeeder(
+        $db, $spatial, $publicIds, $lookups, $areas, $storage,
+        $lookups->id(LookupTable::STORAGE_DRIVERS, $storage->driver()),
+    );
+
+    if (in_array('--reset', $args, true)) {
+        $gone = $seeder->reset();
+        echo "Removed demo data: {$gone['users']} users, {$gone['buildings']} buildings, {$gone['listings']} listings, {$gone['photos']} photos.\n";
+    }
+    if ($count < 1) {
+        return 0;
+    }
+
+    try {
+        $made = $seeder->seed($count, $clock->now(), !in_array('--no-photos', $args, true));
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'demo:seed failed: ' . $e->getMessage() . "\n");
+
+        return 1;
+    }
+    echo "Seeded {$made['listings']} listings in {$made['buildings']} buildings across {$made['areas']} areas"
+        . " ({$made['users']} caretakers, {$made['photos']} photos). Run seo:refresh next.\n";
 
     return 0;
 }

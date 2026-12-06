@@ -223,6 +223,48 @@ final class ListingsDatabaseTest extends DatabaseTestCase
         $this->assertNotContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($far), $cutoff)));
     }
 
+    public function testDeletedListingsAndSuspendedCaretakersAreNotLive(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $building = $this->building($agent);
+        $live = $this->track($this->service()->create($agent, $building, $this->input(), new AuditActor($agent->id, null, 'test')));
+        $box = BoundingBox::around($building->location, 2000);
+        $cutoff = $this->clock->now()->modify('-' . Listing::LIVE_DAYS . ' days');
+        $ids = fn (): array => array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($box), $cutoff));
+
+        $this->assertContains($live->publicId, $ids());
+
+        // A suspended caretaker's vacancies leave the map at once, status untouched.
+        $this->db()->prepare('UPDATE users SET suspended_at = :now WHERE id = :id')->execute(['now' => '2026-12-07 09:00:00', 'id' => $agent->id]);
+        $this->assertNotContains($live->publicId, $ids());
+        $this->db()->prepare('UPDATE users SET suspended_at = NULL WHERE id = :id')->execute(['id' => $agent->id]);
+        $this->assertContains($live->publicId, $ids());
+
+        // Soft-deleted -> gone.
+        $this->db()->prepare('UPDATE listings SET deleted_at = :now WHERE id = :id')->execute(['now' => '2026-12-07 09:00:00', 'id' => $live->id]);
+        $this->assertNotContains($live->publicId, $ids());
+    }
+
+    public function testCardsCarryTheirCoverPhotoFromOneQuery(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $listing = $this->track($this->service()->create($agent, $this->building($agent), $this->input(), new AuditActor($agent->id, null, 'test')));
+        $driver = $this->lookups($this->db())->id(LookupTable::STORAGE_DRIVERS, 'local');
+        $second = 'photos/' . (new PublicId($this->clock))->generate() . '.webp';
+        $cover = 'photos/' . (new PublicId($this->clock))->generate() . '.webp';
+        $this->listings->addPhoto($listing->id, $driver, $second, 960, 640, 1000, null, null, null, 1, $this->clock->now());
+        $this->listings->addPhoto($listing->id, $driver, $cover, 960, 640, 1000, null, null, null, 0, $this->clock->now());
+
+        $found = array_values(array_filter(
+            $this->listings->live(new ListingFilter(BoundingBox::around($listing->location, 2000)), $this->clock->now()->modify('-7 days')),
+            static fn (Listing $l): bool => $l->id === $listing->id,
+        ));
+
+        $this->assertCount(1, $found);
+        $this->assertSame($cover, $found[0]->firstPhoto());
+        $this->assertSame([$cover], $found[0]->photoKeys);
+    }
+
     public function testFilters(): void
     {
         $agent = $this->caretaker('field_agent');

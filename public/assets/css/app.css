@@ -76,6 +76,8 @@ button { cursor: pointer; }
 
 .page { max-width: 72rem; margin: 0 auto; padding: var(--space-6) var(--space-4); }
 .page--wide { max-width: 76rem; }
+/* The listing detail needs room for the content + contact-rail split. */
+.page--listing { max-width: 80rem; }
 .muted { color: var(--muted); }
 .mono { font-variant-numeric: tabular-nums; }
 
@@ -146,6 +148,34 @@ button { cursor: pointer; }
 }
 .nav-link:hover { background: var(--bg-soft); }
 .nav-link[aria-current="page"] { background: var(--brand); color: #fff; }
+.nav-link[aria-current="page"] .icon { color: #fff; }
+
+/* "Properties" dropdown — pure CSS, opens on hover or keyboard focus. */
+.nav-item { position: relative; display: flex; }
+.nav-drop {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    z-index: 60;
+    display: none;
+    min-width: 12rem;
+    padding: var(--space-2);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+}
+.nav-item:hover .nav-drop, .nav-item:focus-within .nav-drop { display: block; }
+.nav-drop a {
+    display: block;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm, 0.375rem);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+}
+.nav-drop a:hover { background: var(--bg-soft); color: var(--brand); }
 
 .site-header .header-actions {
     margin-left: auto;
@@ -542,7 +572,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 
 .hero__inner {
     width: 100%;
-    max-width: 72rem;
+    max-width: 80rem;
     margin: 0 auto;
     padding: var(--space-8) var(--space-4) calc(var(--space-8) + 4.5rem);
 }
@@ -598,7 +628,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .search-card {
     position: relative;
     z-index: 5;
-    max-width: 60rem;
+    max-width: 64rem;
     margin: -4.5rem auto 0;
     padding: var(--space-3) var(--space-4) var(--space-4);
     background: var(--bg);
@@ -677,7 +707,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: var(--space-4);
-    max-width: 72rem;
+    max-width: 80rem;
     margin: var(--space-6) auto;
     padding: 0 var(--space-4);
 }
@@ -703,7 +733,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
     display: flex;
     align-items: baseline;
     gap: var(--space-3);
-    max-width: 72rem;
+    max-width: 80rem;
     margin: 0 auto;
     padding: 0 var(--space-4) var(--space-3);
 }
@@ -720,7 +750,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .home-split {
     display: grid;
     gap: var(--space-4);
-    max-width: 72rem;
+    max-width: 80rem;
     margin: 0 auto;
     padding: 0 var(--space-4) var(--space-8);
 }
@@ -811,7 +841,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .map-popup .money { color: var(--accent-strong); font-size: 0.875rem; }
 
 @media (min-width: 60rem) {
-    .home-split { grid-template-columns: 1fr minmax(0, 34rem); }
+    .home-split { grid-template-columns: 1fr minmax(0, 36rem); }
     .home-map { position: sticky; top: calc(var(--header-h) + var(--space-4)); min-height: 34rem; align-self: start; }
 }
 
@@ -892,18 +922,26 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .map-layout__list { display: grid; gap: var(--space-3); padding: var(--space-4); }
 
 @media (min-width: 60rem) {
-    .map-layout { flex-direction: row; }
-    .map-layout__list {
-        width: 26rem;
-        overflow-y: auto;
+    /* The sheet is the flex child on desktop: it becomes the fixed-width list column. */
+    .map-layout { flex-direction: row; height: calc(100dvh - 4rem); }
+    .sheet {
+        position: static;
         order: -1;
+        flex: 0 0 28rem;
+        width: 28rem;
+        height: auto;
+        overflow-y: auto;
+        box-shadow: none;
+        border-radius: 0;
         border-right: 1px solid var(--line);
     }
-    .sheet { position: static; height: auto; box-shadow: none; border-radius: 0; overflow: visible; }
+    .sheet[data-state] { height: auto; }
     .sheet__handle { display: none; }
+    .sheet .chips { position: sticky; top: 0; z-index: 2; background: var(--bg); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
+    .map-layout__map { flex: 1 1 auto; min-width: 0; }
 }
 
-/* Sticky contact bar on listing page */
+/* Sticky contact bar on listing page — mobile only; the sidebar card owns desktop. */
 .contact-bar {
     position: sticky;
     bottom: 0;
@@ -912,8 +950,141 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
     padding: var(--space-3) var(--space-4);
     background: var(--bg);
     border-top: 1px solid var(--line);
+    z-index: 30;
 }
-.contact-bar .btn { flex: 1; }
+.contact-bar .reveal-zone { flex: 1; }
+.contact-bar .reveal-zone .btn { flex: 1; }
+@media (min-width: 60rem) {
+    .contact-bar { display: none; }
+}
+
+/* ===== Listing page ===== */
+
+.listing-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-4);
+    margin: var(--space-4) 0;
+}
+.listing-head__main { flex: 1 1 22rem; min-width: 0; }
+.listing-head__main h1 { font-size: clamp(1.375rem, 3vw, 1.875rem); margin: var(--space-2) 0 var(--space-1); text-wrap: balance; }
+.listing-head__loc { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+.listing-head__loc .icon { color: var(--brand); }
+
+/* BuyRentKenya-style stat boxes next to the title. */
+.stat-cards { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.stat-card {
+    min-width: 8.5rem;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+}
+.stat-card small { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: var(--space-1); }
+.stat-card b { font-size: 1.0625rem; color: var(--brand); font-weight: 800; }
+.stat-card__per { font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+
+/* Two-column: content + sticky contact rail (BuyRentKenya pattern). */
+.listing-layout { display: grid; gap: var(--space-4); align-items: start; }
+.listing-main { display: grid; gap: var(--space-4); min-width: 0; }
+@media (min-width: 60rem) {
+    .listing-layout { grid-template-columns: minmax(0, 1fr) 20rem; gap: var(--space-6); }
+    .listing-side { position: sticky; top: 5rem; }
+}
+
+.contact-card__name { margin-top: 0; }
+.contact-card .reveal-zone { display: flex; gap: var(--space-2); }
+.contact-card .reveal-zone .btn { flex: 1; }
+.contact-card__note { display: flex; gap: var(--space-2); align-items: flex-start; font-size: 0.8125rem; }
+.contact-card__note .icon { flex: 0 0 auto; color: var(--accent); margin-top: 0.125rem; }
+.contact-card__report { width: 100%; }
+
+.btn--wa { background: var(--accent); color: #fff; }
+.btn--wa:hover { background: #15803d; color: #fff; }
+
+/* Gallery: scroll-snap main track + thumb strip; JS adds arrows/counter/active thumb. */
+.listing-gallery { position: relative; }
+.listing-gallery__track {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    border-radius: var(--radius-lg);
+}
+.listing-gallery__track::-webkit-scrollbar { display: none; }
+.listing-gallery__track > img {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+}
+.listing-gallery__count {
+    position: absolute;
+    right: var(--space-3);
+    bottom: var(--space-3);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-3);
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.62);
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+.listing-gallery__nav {
+    position: absolute;
+    top: calc((100% - 5.25rem) / 2);
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 0;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.95);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+}
+.listing-gallery__nav:hover { background: #fff; color: var(--brand); }
+.listing-gallery__nav--prev { left: var(--space-3); }
+.listing-gallery__nav--next { right: var(--space-3); }
+.listing-gallery__thumbs {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.listing-gallery__thumbs::-webkit-scrollbar { display: none; }
+.listing-gallery__thumbs button {
+    flex: 0 0 5.25rem;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: var(--radius);
+    overflow: hidden;
+    cursor: pointer;
+    background: var(--bg-soft);
+}
+.listing-gallery__thumbs button.is-active { border-color: var(--brand); }
+.listing-gallery__thumbs img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+
+/* Amenity grid (BuyRentKenya pattern: icon columns). */
+.amenity-grid {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-3);
+    grid-template-columns: 1fr;
+    font-size: 0.875rem;
+}
+.amenity-grid li { display: flex; align-items: center; gap: var(--space-2); }
+.amenity-grid .icon { color: var(--accent); flex: 0 0 auto; }
+@media (min-width: 34rem) { .amenity-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 52rem) { .amenity-grid { grid-template-columns: repeat(3, 1fr); } }
 
 /* ===== Reduced motion ===== */
 
@@ -966,3 +1137,49 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .photo-item__img img { width: 100%; height: 100%; object-fit: cover; }
 .photo-item__status { font-size: 0.75rem; color: var(--muted); }
 .photo-item--failed .photo-item__status { color: var(--danger); }
+
+/* ===== S1: SEO ===== */
+.crumbs { font-size: 0.8125rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.crumbs a { color: var(--muted); }
+.crumbs a:hover { color: var(--brand); }
+.crumbs__sep { color: var(--line); }
+
+/* Count inside a browse/popular-searches chip. */
+.chip__count { color: var(--muted); font-size: 0.75rem; }
+.chip:hover .chip__count { color: var(--brand); }
+
+/* htmx loading indicators (htmx's own injected <style> is off: CSP style-src 'self'). */
+.htmx-indicator { opacity: 0; transition: opacity 200ms ease-in; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+.htmx-request.is-loading-list { opacity: 0.55; transition: opacity 150ms; }
+
+/* Mini maps: a soft placeholder until Leaflet draws, so an empty box never looks broken. */
+.js-mini-map { background: var(--surface-2, #eef2f0); }
+.js-mini-map:not(.is-ready)::after {
+    content: "Loading map…"; position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 0.875rem;
+}
+.map-popup__area { display: block; color: var(--muted); font-size: 0.8125rem; }
+.map-popup a { color: inherit; text-decoration: none; }
+.map-popup a:hover { text-decoration: underline; }
+
+/* Map list: empty state and "showing N of M" note. */
+.empty-state { display: grid; justify-items: center; gap: var(--space-1); padding: var(--space-8) var(--space-4); text-align: center; }
+.empty-state > .icon { width: 2rem; height: 2rem; color: var(--muted); }
+.empty-state p { margin: 0; }
+.list-note { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius); background: var(--accent-soft, #fff4e5); font-size: 0.8125rem; }
+.map-layout { position: relative; }
+.map-layout__locate { position: absolute; z-index: 500; top: var(--space-3); right: var(--space-3); box-shadow: var(--shadow); }
+
+/* Listing rows inside narrow columns (map list, home split): wrap specs, keep titles to two lines. */
+.listing-row__specs { flex-wrap: wrap; row-gap: var(--space-1); column-gap: var(--space-3); }
+.listing-row__title a { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.map-layout__list > * { min-width: 0; }
+.map-layout__list .listing-row { gap: var(--space-3); }
+.map-layout__list .listing-row__media { flex-basis: 8.5rem; min-height: 7.5rem; }
+.map-layout__list .listing-row__title { font-size: 1rem; }
+/* Leaflet panes use z-index 400+; isolate the map so the bottom sheet and header stay on top. */
+.map-layout__map, .js-mini-map { isolation: isolate; }
+.listing-row__nophoto { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); height: 100%; min-height: 7.5rem; color: var(--muted); font-size: 0.8125rem; }
+.listing-row__nophoto .icon { width: 2rem; height: 2rem; opacity: 0.6; }

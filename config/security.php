@@ -40,6 +40,10 @@ return [
         'map.api' => [
             ['limit' => 120, 'window' => 60, 'scope' => 'ip'],
         ],
+        // Landing pages + sitemap (design §15): generous for crawlers, bounded for scrapers.
+        'public.read' => [
+            ['limit' => 240, 'window' => 60, 'scope' => 'ip'],
+        ],
         'login.send' => [
             ['limit' => 1, 'window' => 60, 'scope' => 'phone'],
             ['limit' => 5, 'window' => 3600, 'scope' => 'phone'],

@@ -38,7 +38,9 @@ final class ListingRepository
             . 'c.code AS category_code, c.label AS category_label, k.code AS kind_code,
             s.code AS status_code, l.floor, l.rent, l.deposit_months, l.water_deposit, l.power_deposit,
             l.agent_fee, l.viewing_fee, pt.code AS power_type_code, l.has_three_phase, l.frontage_m,
-            l.description, l.posted_by, l.last_verified_at, l.field_verified_at';
+            l.description, l.posted_by, l.last_verified_at, l.field_verified_at,
+            (SELECT p.storage_key FROM listing_photos p WHERE p.listing_id = l.id
+              ORDER BY p.sort_order, p.id LIMIT 1) AS first_photo';
     }
 
     private const FROM = 'FROM listings l
@@ -52,7 +54,9 @@ final class ListingRepository
     /** The computed-live condition; $cutoff is bound as :live_cutoff. */
     private static function liveWhere(): string
     {
-        return "s.code = 'active' AND l.last_verified_at IS NOT NULL AND l.last_verified_at >= :live_cutoff";
+        // Soft-deleted listings and suspended caretakers' listings are never live.
+        return "s.code = 'active' AND l.deleted_at IS NULL AND l.last_verified_at IS NOT NULL AND l.last_verified_at >= :live_cutoff"
+            . ' AND NOT EXISTS (SELECT 1 FROM users su WHERE su.id = b.caretaker_user_id AND su.suspended_at IS NOT NULL)';
     }
 
     /**
@@ -87,6 +91,14 @@ final class ListingRepository
         }
         if ($filter->freeViewingOnly) {
             $where[] = 'l.viewing_fee = 0';
+        }
+        if ($filter->areaIds !== null && $filter->areaIds !== []) {
+            $marks = [];
+            foreach ($filter->areaIds as $i => $areaId) {
+                $marks[] = ':area' . $i;
+                $params['area' . $i] = $areaId;
+            }
+            $where[] = 'b.area_id IN (' . implode(',', $marks) . ')';
         }
 
         $stmt = $this->db()->prepare(
@@ -202,7 +214,7 @@ final class ListingRepository
                 (:listing, :driver, :key, :mime, :bytes, :width, :height,
                  ' . ($phashHex !== null ? 'CAST(CONV(:phash, 16, 10) AS UNSIGNED)' : 'NULL') . ',
                  :gps_lat, :gps_lng, :sort, :now)'
-        )->execute(array_filter([
+        )->execute([
             'listing' => $listingId,
             'driver' => $storageDriverId,
             'key' => $storageKey,
@@ -210,12 +222,13 @@ final class ListingRepository
             'bytes' => $bytes,
             'width' => $width,
             'height' => $height,
-            'phash' => $phashHex,
+            // Every placeholder is always in the SQL except :phash, so only it may be left out:
+            // dropping a null GPS here used to fail every upload whose EXIF had no location.
             'gps_lat' => $gpsLat,
             'gps_lng' => $gpsLng,
             'sort' => $sortOrder,
             'now' => Time::toDb($now),
-        ], static fn (mixed $v): bool => $v !== null));
+        ] + ($phashHex !== null ? ['phash' => $phashHex] : []));
     }
 
     /**
@@ -340,7 +353,8 @@ final class ListingRepository
             isset($row['posted_by']) ? (int) $row['posted_by'] : null,
             isset($row['last_verified_at']) ? Time::fromDb((string) $row['last_verified_at']) : null,
             isset($row['field_verified_at']) ? Time::fromDb((string) $row['field_verified_at']) : null,
-            $withPhotos ? $this->photoKeys($id) : $this->firstPhotoKey($id),
+            // The list/map card only needs the cover, which the SELECT already carries (no N+1).
+            $withPhotos ? $this->photoKeys($id) : (isset($row['first_photo']) ? [(string) $row['first_photo']] : []),
         );
     }
 
@@ -351,16 +365,6 @@ final class ListingRepository
         $stmt->execute(['id' => $listingId]);
 
         return array_values(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
-    }
-
-    /** @return list<string> */
-    private function firstPhotoKey(int $listingId): array
-    {
-        $stmt = $this->db()->prepare('SELECT storage_key FROM listing_photos WHERE listing_id = :id ORDER BY sort_order, id LIMIT 1');
-        $stmt->execute(['id' => $listingId]);
-        $key = $stmt->fetchColumn();
-
-        return is_string($key) ? [$key] : [];
     }
 
     private function db(): PDO

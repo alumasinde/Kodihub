@@ -8,11 +8,18 @@ use App\Core\Http\HttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\Hasher;
+use App\Modules\Buildings\Building;
 use App\Modules\Buildings\BuildingRepository;
 use App\Modules\Listings\Listing;
 use App\Modules\Listings\ListingFilter;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Seo\AreaRepository;
+use App\Modules\Seo\Seo;
+use App\Modules\Seo\SeoPage;
+use App\Modules\Seo\SeoPageRepository;
+use App\Modules\Seo\SeoType;
+use App\Modules\Seo\SeoVocabulary;
 use App\Shared\Lookups\LookupService;
 use App\Shared\Lookups\LookupTable;
 use App\Shared\Support\Clock;
@@ -32,15 +39,24 @@ use Twig\Environment;
  */
 final class ListingsController
 {
+    /** Pins per map request; cards rendered in the list (the rest are on the map). */
+    private const MAX_PINS = 300;
+    private const MAX_CARDS = 60;
+
     public function __construct(
         private readonly Environment $view,
         private readonly ListingRepository $listings,
         private readonly BuildingRepository $buildings,
+        private readonly SeoPageRepository $pages,
+        private readonly AreaRepository $areas,
+        private readonly SeoVocabulary $vocabulary,
         private readonly LookupService $lookups,
         private readonly Hasher $hasher,
         private readonly Clock $clock,
         private readonly string $mapCenter,
         private readonly string $mapTileUrl,
+        private readonly string $appUrl,
+        private readonly int $takenGraceDays,
     ) {
     }
 
@@ -51,11 +67,36 @@ final class ListingsController
         $filter = new ListingFilter();
         $listings = $this->listings->live($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days'), 6);
 
+        $seo = new Seo(
+            'KodiHub — Verified houses and shops for rent in Nairobi & Kiambu',
+            'Verified vacancies confirmed in the last 7 days. Real move-in costs: rent, deposit and fees up front.',
+            '/',
+            'index, follow',
+            breadcrumbs: [['name' => 'Home', 'url' => null]],
+            jsonLd: [
+                Seo::encodeLd([
+                    '@context' => 'https://schema.org',
+                    '@type' => 'Organization',
+                    'name' => 'KodiHub',
+                    'url' => $this->appUrl,
+                ]),
+                Seo::encodeLd([
+                    '@context' => 'https://schema.org',
+                    '@type' => 'WebSite',
+                    'name' => 'KodiHub',
+                    'url' => $this->appUrl . '/',
+                ]),
+            ],
+        );
+
         return Response::html($this->view->render('pages/home.twig', [
             'nav_active' => 'home',
+            'seo' => $seo,
             'listings' => $listings,
             'live_count' => $this->listings->liveCount($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days')),
             'pins_json' => self::pinsJson($listings),
+            'popular' => $this->popularSearches(),
+            'browse_areas' => $this->browseAreas(),
             'now' => $now,
         ]));
     }
@@ -71,8 +112,17 @@ final class ListingsController
         );
         $listings = $this->listings->live($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days'));
 
+        // /map is in the sitemap; filtered views canonicalise to the bare map page.
+        $seo = new Seo(
+            'Live map of verified rentals — KodiHub',
+            'Every pin is a vacancy confirmed in the last 7 days. Filter by type, move-in cost and landlord-direct.',
+            '/map',
+            $request->query === [] ? 'index, follow' : 'noindex, follow',
+        );
+
         return Response::html($this->view->render('pages/map.twig', [
             'nav_active' => 'map',
+            'seo' => $seo,
             'listings' => $listings,
             'pins_json' => self::pinsJson($listings),
             'filter' => $filter,
@@ -95,11 +145,44 @@ final class ListingsController
         }
 
         $now = $this->clock->now();
+        $live = $listing->isLive($now);
+        $grace = $now->modify("-{$this->takenGraceDays} days");
+
+        // §15: moderated/withdrawn listings 410 at once; taken or expired ones get a
+        // grace window with "No longer available" + noindex before they too 410.
+        if (in_array($listing->statusCode, ['archived', 'rejected'], true)
+            || ($listing->lastVerifiedAt !== null && $listing->lastVerifiedAt < $grace)) {
+            throw HttpException::gone('This listing has been removed.');
+        }
+
+        $crumbs = [
+            ['name' => 'Home', 'url' => '/'],
+            ['name' => $listing->areaName, 'url' => '/areas/' . $listing->areaSlug],
+            ['name' => $listing->categoryLabel . ' — ' . $listing->buildingName, 'url' => null],
+        ];
+        $seo = new Seo(
+            $listing->categoryLabel . ' — ' . $listing->buildingName . ', ' . $listing->areaName . ' | KodiHub',
+            'Verified ' . $listing->categoryLabel . ' in ' . $listing->areaName . ': KSh '
+                . number_format($listing->rent) . '/month, move-in KSh ' . number_format($listing->moveInCost()) . '.',
+            $canonical,
+            $live ? 'index, follow' : 'noindex',
+            $listing->firstPhoto() !== null ? '/files/' . $listing->firstPhoto() : null,
+            $crumbs,
+            [
+                Seo::breadcrumbLd($crumbs, $this->appUrl),
+                $this->listingLd($listing, $live),
+            ],
+        );
+
+        $building = $this->buildings->findById($listing->buildingId);
 
         return Response::html($this->view->render('pages/listing.twig', [
             'nav_active' => 'properties',
+            'seo' => $seo,
             'listing' => $listing,
-            'live' => $listing->isLive($now),
+            'building' => $building,
+            'live' => $live,
+            'amenities' => $this->amenities($listing, $building),
             'distances' => $this->buildingDistances($listing),
             'report_reasons' => $this->lookups->rows(LookupTable::REPORT_REASONS),
             'canonical' => $canonical,
@@ -107,22 +190,107 @@ final class ListingsController
         ]));
     }
 
+    /**
+     * Compound + unit features for the amenities grid — only real stored fields.
+     *
+     * @return list<array{icon: string, label: string}>
+     */
+    private function amenities(Listing $listing, ?Building $building): array
+    {
+        $out = [];
+        if ($building !== null) {
+            if ($building->hasGate) {
+                $out[] = ['icon' => 'fence', 'label' => 'Gated compound'];
+            }
+            if ($building->hasGuard) {
+                $out[] = ['icon' => 'shield-check', 'label' => 'Security guard'];
+            }
+            if ($building->hasCctv) {
+                $out[] = ['icon' => 'cctv', 'label' => 'CCTV'];
+            }
+            if ($building->hasParking) {
+                $out[] = ['icon' => 'square-parking', 'label' => 'Parking'];
+            }
+            foreach ($building->fibreProviderIds as $fibreId) {
+                $out[] = ['icon' => 'wifi', 'label' => $this->lookups->rowById(LookupTable::FIBRE_PROVIDERS, $fibreId)->label . ' fibre'];
+            }
+            if ($building->waterSourceId !== null) {
+                $out[] = [
+                    'icon' => 'droplets',
+                    'label' => $this->lookups->rowById(LookupTable::WATER_SOURCES, $building->waterSourceId)->label
+                        . ($building->waterDaysPerWeek !== null ? ' — ' . $building->waterDaysPerWeek . '× a week' : ''),
+                ];
+            }
+        }
+        if ($listing->powerTypeCode !== null) {
+            $out[] = [
+                'icon' => 'zap',
+                'label' => $this->lookups->label(LookupTable::POWER_TYPES, $listing->powerTypeCode)
+                    . ($listing->hasThreePhase ? ' (three-phase)' : ''),
+            ];
+        }
+        if ($listing->hasFreeViewing()) {
+            $out[] = ['icon' => 'eye', 'label' => 'Free viewing'];
+        }
+        if ($listing->isDirect()) {
+            $out[] = ['icon' => 'handshake', 'label' => 'Direct deal — no agent fee'];
+        }
+
+        return $out;
+    }
+
+    /** Residence (house kinds) or Place + Offer JSON-LD (design §15). */
+    private function listingLd(Listing $listing, bool $live): string
+    {
+        $residence = $listing->kindCode === 'house';
+        $data = [
+            '@context' => 'https://schema.org',
+            '@type' => $residence ? 'Residence' : 'Place',
+            'name' => $listing->categoryLabel . ' — ' . $listing->buildingName,
+            'address' => [
+                '@type' => 'PostalAddress',
+                'addressLocality' => $listing->areaName,
+                'addressCountry' => 'KE',
+            ],
+            'geo' => [
+                '@type' => 'GeoCoordinates',
+                'latitude' => $listing->location->lat,
+                'longitude' => $listing->location->lng,
+            ],
+        ];
+        $photos = array_map(fn (string $k): string => $this->appUrl . '/files/' . $k, $listing->photoKeys);
+        if ($photos !== []) {
+            $data['image'] = $photos;
+        }
+        $data['offers'] = [
+            '@type' => 'Offer',
+            'price' => $listing->rent,
+            'priceCurrency' => 'KES',
+            'availability' => $live ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
+            'url' => $this->appUrl . $listing->url(),
+        ];
+
+        return Seo::encodeLd($data);
+    }
+
     /** @param array<string, string> $vars */
     public function api(Request $request, array $vars): Response
     {
         $now = $this->clock->now();
         $filter = ListingFilter::fromQuery($request->query);
-        $listings = $this->listings->live($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days'));
+        $listings = $this->listings->live($filter, $now->modify('-' . Listing::LIVE_DAYS . ' days'), self::MAX_PINS);
         $pins = self::pins($listings);
 
         if ($request->isHtmx()) {
-            // Design §5: HTML fragment for the list; pins travel in HX-Trigger for map.js.
-            $response = Response::html(
-                $this->view->render('fragments/listing-cards.twig', ['listings' => $listings, 'now' => $now])
-            );
-            $response->withHeader('HX-Trigger', json_encode(['listings' => $pins], JSON_THROW_ON_ERROR));
-
-            return $response;
+            // Design §5: HTML fragment for the list. Pins ride in the body as a JSON block that
+            // map.js reads after the swap: a header full of pins breaks proxy header limits.
+            return Response::html($this->view->render('fragments/listing-cards.twig', [
+                'listings' => array_slice($listings, 0, self::MAX_CARDS),
+                'total' => count($listings),
+                'capped' => count($listings) >= self::MAX_PINS,
+                'pins' => $pins,
+                'now' => $now,
+            ]))->withHeader('Cache-Control', 'no-store')->withHeader('Vary', 'HX-Request');
         }
 
         return Response::json(['pins' => $pins, 'count' => count($listings)]);
@@ -200,6 +368,46 @@ final class ListingsController
             self::pins($listings),
             JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT,
         );
+    }
+
+    /** Popular searches (design §15): indexable landing pages, most stock first. */
+    /** @return list<array{label: string, url: string, count: int}> */
+    private function popularSearches(): array
+    {
+        $out = [];
+        foreach ($this->pages->indexable(8) as $page) {
+            $area = $this->areas->findById($page->areaId);
+            $type = $this->typeFor($page->typeKey);
+            if ($area !== null && $type !== null) {
+                $out[] = ['label' => $type->heading($area), 'url' => $type->path($area), 'count' => $page->liveCount];
+            }
+        }
+
+        return $out;
+    }
+
+    /** Browse-by-area links: towns (hubs) with their county. */
+    /** @return list<array{name: string, slug: string, county: string}> */
+    private function browseAreas(): array
+    {
+        $out = [];
+        foreach ($this->areas->selectable() as $area) {
+            if ($area->level === 'town') {
+                $out[] = ['name' => $area->name, 'slug' => $area->slug, 'county' => $area->parentName ?? ''];
+            }
+        }
+
+        return $out;
+    }
+
+    private function typeFor(string $typeKey): ?SeoType
+    {
+        [$kind, $code] = explode(':', $typeKey, 2) + ['', ''];
+        try {
+            return $kind === 'g' ? $this->vocabulary->group($code) : $this->vocabulary->type($code);
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
     }
 
     /**

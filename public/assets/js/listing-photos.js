@@ -1,13 +1,21 @@
 // listing-photos.js — photo picker on the post-a-vacancy form.
 // Per file: sign -> PUT-ish multipart -> complete -> poll until 'ready', then a
 // hidden photos[] input joins the form POST (design §7 upload pipeline).
+// initPhotoUploads runs on each htmx:load so boosted navigations still wire the widget.
+import { scan } from './dom.js';
 
-const widget = document.getElementById('photo-widget');
+export function initPhotoUploads(root = document) {
+    for (const widget of scan(root, '#photo-widget')) {
+        if (widget.dataset.boot) continue;
+        widget.dataset.boot = 'photos';
+        wire(widget);
+    }
+}
 
-if (widget) {
-    const input = document.getElementById('photo-input');
-    const addBtn = document.getElementById('photo-add');
-    const list = document.getElementById('photo-list');
+function wire(widget) {
+    const input = widget.querySelector('#photo-input');
+    const addBtn = widget.querySelector('#photo-add');
+    const list = widget.querySelector('#photo-list');
     const csrf = widget.dataset.csrf;
     const MAX = 12;
 

@@ -2,11 +2,6 @@
 
 {% block title %}{{ app.name }} — Verified rentals in Nairobi{% endblock %}
 
-{% block head %}
-<link rel="stylesheet" href="/assets/vendor/leaflet/1.9.4/leaflet.css">
-<script defer src="/assets/vendor/leaflet/1.9.4/leaflet.js"></script>
-{% endblock %}
-
 {% set nav_active = 'home' %}
 
 {% block body %}
@@ -81,46 +76,36 @@
     </div>
 
     <aside class="home-map" aria-label="Map of verified listings">
-        <div id="home-map" class="home-map__map"></div>
+        <div id="home-map" class="home-map__map js-mini-map" data-center="{{ app.map.center }}" data-tile="{{ app.map.tile_url }}" data-pins="pins-data" role="img" aria-label="Map with {{ live_count }} verified listing pins"></div>
         <a class="btn btn--sm home-map__open" href="/map">{% include 'components/icon.twig' with { name: 'external-link' } only %} Open in Map</a>
     </aside>
 </div>
 
-<script type="application/json" id="pins-data">{{ pins_json }}</script>
-{% endblock %}
+{% if popular|length %}
+<section class="u-mt-4" aria-label="Popular searches">
+    <div class="section-head">
+        <h2>{% include 'components/icon.twig' with { name: 'search' } only %} Popular Searches</h2>
+    </div>
+    <div class="chips">
+        {% for p in popular %}
+            <a class="chip" href="{{ p.url }}">{{ p.label }} <span class="chip__count">{{ p.count }}</span></a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
-{% block scripts %}
-<script nonce="{{ csp_nonce() }}">
-document.addEventListener('DOMContentLoaded', () => {
-    const el = document.getElementById('home-map');
-    if (!el || typeof L === 'undefined') return;
+{% if browse_areas|length %}
+<section class="u-mt-4" aria-label="Browse by area">
+    <div class="section-head">
+        <h2>{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse by Area</h2>
+    </div>
+    <div class="chips">
+        {% for a in browse_areas %}
+            <a class="chip" href="/areas/{{ a.slug }}">{{ a.name }}{% if a.county %}<span class="chip__count">{{ a.county }}</span>{% endif %}</a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
-    const pins = JSON.parse(document.getElementById('pins-data')?.textContent || '[]');
-    const center = pins.length ? [pins[0].lat, pins[0].lng] : [{{ app.map.center ?? '-1.2085,36.7880' }}];
-    const map = L.map(el, { scrollWheelZoom: false }).setView(center, 13);
-    L.tileLayer({{ app.map.tile_url|json_encode|raw }}, {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
-
-    const pin = L.divIcon({
-        className: '',
-        html: '<span class="map-pin"><svg class="icon"><use href="/assets/icons.svg#i-home"/></svg></span>',
-        iconSize: [32, 32],
-        iconAnchor: [16, 32],
-        popupAnchor: [0, -30],
-    });
-
-    const bounds = [];
-    for (const p of pins) {
-        bounds.push([p.lat, p.lng]);
-        const m = L.marker([p.lat, p.lng], { icon: pin }).addTo(map);
-        m.bindPopup(
-            `<div class="map-popup">${p.photo ? `<img src="/files/${p.photo}" alt="">` : ''}` +
-            `<b>${p.title}</b><span class="money">KSh ${p.rent.toLocaleString()}/mo</span></div>`
-        );
-    }
-    if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24] });
-});
-</script>
+<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
 {% endblock %}

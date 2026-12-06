@@ -2,20 +2,20 @@
 
 {% block title %}Map — {{ app.name }}{% endblock %}
 
-{% block head %}
-<link rel="stylesheet" href="/assets/vendor/leaflet/1.9.4/leaflet.css">
-<script defer src="/assets/vendor/leaflet/1.9.4/leaflet.js"></script>
-{% endblock %}
+{% set nav_active = 'map' %}
 
 {% block body %}
 <div class="map-layout">
     <div id="map" class="map-layout__map" data-center="{{ map_center }}" data-tile="{{ tile_url }}"></div>
+    <button id="locate-me" class="btn btn--sm map-layout__locate" type="button" hidden>
+        {% include 'components/icon.twig' with { name: 'map-pin' } only %} Near me
+    </button>
 
     <div class="sheet" data-state="half">
         <button class="sheet__handle" type="button" aria-label="Resize list"></button>
 
         <div class="chips" id="filters" role="toolbar" aria-label="Filters">
-            {% for kind, label in { houses: 'Houses', 'business-premises': 'Business' } %}
+            {% for kind, label in { house: 'Houses', shop: 'Business' } %}
                 <button class="chip" type="button" data-filter="kind" data-value="{{ kind }}"
                         aria-pressed="{{ filter.kind == kind ? 'true' : 'false' }}">{{ label }}</button>
             {% endfor %}
@@ -36,7 +36,10 @@
             </label>
         </div>
 
-        <div class="map-layout__list" id="listing-list"
+        {# hx-target="this" is inherited by links inside the list, so boosted card
+           links would swap the whole listing page into this panel. hx-boost="false"
+           keeps them as normal navigations; the list's own hx-get is unaffected. #}
+        <div class="map-layout__list" id="listing-list" hx-boost="false"
              hx-get="/api/listings" hx-target="this" hx-swap="innerHTML"
              hx-trigger="refreshListings from:body">
             {% include 'fragments/listing-cards.twig' with { listings: listings, now: now } only %}
@@ -44,10 +47,5 @@
     </div>
 </div>
 
-<script type="application/json" id="pins-data">{{ pins_json }}</script>
-{% endblock %}
-
-{% block scripts %}
-<script type="module" src="/assets/js/map.js"></script>
-<script type="module" src="/assets/js/filters.js"></script>
+<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
 {% endblock %}

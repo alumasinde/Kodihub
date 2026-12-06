@@ -1,11 +1,19 @@
 // filters.js — the chips above the list (design §5).
 // Toggling a chip refetches /api/listings; the request's params come from the
-// current chips plus the map's viewport.
+// current chips plus the map's viewport. initFilters runs on each htmx:load.
+import { scan } from './dom.js';
 
-const chips = document.getElementById('filters');
-const list = document.getElementById('listing-list');
+export function initFilters(root = document) {
+    for (const chips of scan(root, '#filters')) {
+        if (chips.dataset.boot) continue;
+        chips.dataset.boot = 'filters';
+        const list = chips.closest('.map-layout')?.querySelector('#listing-list');
+        if (!list) continue;
+        wire(chips, list);
+    }
+}
 
-if (chips && list) {
+function wire(chips, list) {
     const state = () => {
         const params = {};
         for (const el of chips.querySelectorAll('[data-filter]')) {

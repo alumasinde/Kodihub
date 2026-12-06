@@ -1,0 +1,58 @@
+{% extends 'base.twig' %}
+
+{% set nav_active = 'about' %}
+
+{% block body %}
+<main class="page u-page-md">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <div class="u-stack u-mt-4">
+        <h1>About {{ app.name }}</h1>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">What we do</h2>
+            <p>
+                {{ app.name }} lists homes and business premises in {{ app.launch_area }} that were
+                <b>confirmed vacant in the last 7 days</b>. Caretakers and field agents verify each
+                vacancy on the ground — no stale listings, no "it's already taken".
+            </p>
+        </section>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">Total move-in cost, up front</h2>
+            <p>
+                Every listing shows the real cost of moving in: rent, deposit, water and power
+                deposits, and any agent or viewing fees — before you ever pick up the phone.
+            </p>
+        </section>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">Direct deals</h2>
+            <p>
+                Call or WhatsApp the caretaker straight from the listing. Listings marked
+                <b>Direct deal</b> have no agent fee — you deal with the person who looks after
+                the building.
+            </p>
+        </section>
+
+        <section class="trust-strip" aria-label="Why KodiHub">
+            {% for item in [
+                { icon: 'shield', label: 'Field Verified', sub: 'Confirmed vacant in 7 days' },
+                { icon: 'handshake', label: 'Direct Deals', sub: 'No agents (optional)' },
+                { icon: 'banknote', label: 'Total Move-in Cost', sub: 'Rent + deposit + fees' },
+                { icon: 'map-pin', label: 'Smart Location', sub: 'Distances & more' },
+            ] %}
+                <div class="trust-item">
+                    {% include 'components/icon.twig' with { name: item.icon } only %}
+                    <span><b>{{ item.label }}</b><small>{{ item.sub }}</small></span>
+                </div>
+            {% endfor %}
+        </section>
+
+        <p class="u-row">
+            <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse the map</a>
+            <a class="btn btn--ghost" href="/list-your-property">List your property</a>
+        </p>
+    </div>
+</main>
+{% endblock %}

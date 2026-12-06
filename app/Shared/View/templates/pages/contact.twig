@@ -1,0 +1,53 @@
+{% extends 'base.twig' %}
+
+{% set nav_active = 'contact' %}
+
+{% block body %}
+<main class="page u-page-md">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <div class="u-stack u-mt-4">
+        <h1>Contact {{ app.name }}</h1>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">About a listing</h2>
+            <p>
+                Tap <b>Call</b> or <b>WhatsApp</b> on the listing page — you speak to the caretaker
+                who manages the building directly. We only reveal the number when you ask for it.
+            </p>
+            <p><a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Find a listing</a></p>
+        </section>
+
+        <section class="card u-pad">
+            <h2 class="u-flush-head">List a property</h2>
+            <p>
+                Caretakers and agents post vacancies from <a href="/my/listings/new">Post a vacancy</a>.
+                You will need a free account — it takes a phone number and a verification code.
+            </p>
+            <p><a class="btn btn--ghost" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List your property</a></p>
+        </section>
+
+        {% if app.whatsapp or app.email %}
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Reach the team</h2>
+                <ul class="fact-list">
+                    {% if app.whatsapp %}
+                        <li>{% include 'components/icon.twig' with { name: 'whatsapp' } only %} <a href="https://wa.me/{{ app.whatsapp }}">WhatsApp {{ app.name }}</a></li>
+                    {% endif %}
+                    {% if app.email %}
+                        <li>{% include 'components/icon.twig' with { name: 'mail' } only %} <a href="mailto:{{ app.email }}">{{ app.email }}</a></li>
+                    {% endif %}
+                </ul>
+            </section>
+        {% else %}
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Reach the team</h2>
+                <p class="muted">
+                    We are a small team covering {{ app.launch_area }}. The fastest help for a
+                    specific property is always the caretaker contact on the listing itself.
+                </p>
+            </section>
+        {% endif %}
+    </div>
+</main>
+{% endblock %}

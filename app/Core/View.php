@@ -37,6 +37,8 @@ final class View
             'url' => $app['url'] ?? '',
             'launch_area' => $app['launch_area'] ?? '',
             'map' => is_array($app['map'] ?? null) ? $app['map'] : [],
+            'whatsapp' => is_array($app['contact'] ?? null) ? ($app['contact']['whatsapp'] ?? '') : '',
+            'email' => is_array($app['contact'] ?? null) ? ($app['contact']['email'] ?? '') : '',
         ]);
 
         return $twig;

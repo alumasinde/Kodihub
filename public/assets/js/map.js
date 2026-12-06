@@ -1,69 +1,70 @@
 // map.js — the live map (design §5). Leaflet pins + debounced viewport fetch.
-// The list panel refetches via htmx (`refreshListings` event); new pins arrive
-// back in the response's HX-Trigger header as a `listings` event.
+// The list panel refetches via htmx (`refreshListings` event); each response carries its
+// pins as <script type="application/json" id="pins-update">, read after the swap.
+// initLiveMap is called by boot.js on every htmx:load; it no-ops on initialized maps.
+import { addPins, parseCenter, readPins, tileLayer } from './pins.js';
+import { scan } from './dom.js';
 
-const mapEl = document.getElementById('map');
-const pinsEl = document.getElementById('pins-data');
+export function initLiveMap(root = document) {
+    for (const mapEl of scan(root, '#map')) {
+        if (typeof L === 'undefined' || mapEl.dataset.boot) continue;
+        mapEl.dataset.boot = 'live-map';
+        start(mapEl);
+    }
+}
 
-if (mapEl && typeof L !== 'undefined') {
-    const [lat, lng] = (mapEl.dataset.center || '-1.2085,36.7880').split(',').map(Number);
-    const map = L.map(mapEl).setView([lat, lng], 14);
-    L.tileLayer(mapEl.dataset.tile, {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+function start(mapEl) {
+    // Everything the map interacts with lives in the same .map-layout.
+    const layout = mapEl.closest('.map-layout') ?? document;
+    const list = layout.querySelector('#listing-list');
 
-    const iconFor = (kind) => L.divIcon({
-        className: '',
-        html: `<span class="map-pin${kind === 'business-premises' ? ' map-pin--brand' : ''}">` +
-            `<svg class="icon"><use href="/assets/icons.svg#i-${kind === 'business-premises' ? 'building-2' : 'home'}"/></svg></span>`,
-        iconSize: [32, 32],
-        iconAnchor: [16, 32],
-        popupAnchor: [0, -30],
-    });
+    const map = L.map(mapEl, { zoomControl: true }).setView(parseCenter(mapEl.dataset.center), 14);
+    tileLayer(mapEl.dataset.tile).addTo(map);
 
-    const markers = new Map(); // publicId -> L.marker
+    let markers = new Map(); // publicId -> L.marker
+    const layer = L.layerGroup().addTo(map);
     const drawPins = (pins) => {
-        for (const m of markers.values()) m.remove();
-        markers.clear();
-        for (const p of pins) {
-            const m = L.marker([p.lat, p.lng], { icon: iconFor(p.kind) }).addTo(map);
-            m.bindPopup(
-                `<div class="map-popup">${p.photo ? `<img src="/files/${p.photo}" alt="">` : ''}` +
-                `<b><a href="${p.url}">${p.title}</a></b>` +
-                `<span class="money">KSh ${Number(p.rent).toLocaleString()}/mo</span></div>`,
-            );
-            m._listingId = p.id;
-            markers.set(p.id, m);
-        }
+        layer.clearLayers();
+        markers = addPins(layer, pins);
     };
+    drawPins(readPins('pins-data'));
 
-    try {
-        drawPins(JSON.parse(pinsEl?.textContent || '[]'));
-    } catch { /* malformed bootstrap data */ }
+    // After each list swap, redraw from the fresh pins block.
+    list?.addEventListener('htmx:afterSwap', () => drawPins(readPins('pins-update')));
+    list?.addEventListener('htmx:beforeRequest', () => list.classList.add('is-loading-list'));
+    list?.addEventListener('htmx:afterRequest', () => list.classList.remove('is-loading-list'));
 
-    // New pins come back on every list refresh (HX-Trigger header -> htmx event).
-    document.body.addEventListener('listings', (e) => drawPins(e.detail));
-
-    // Hover a card -> pulse its pin.
-    document.getElementById('listing-list')?.addEventListener('mouseover', (e) => {
-        const card = e.target.closest('[data-listing]');
-        const m = card && markers.get(card.dataset.listing);
-        if (m) m.getElement()?.querySelector('.map-pin')?.classList.add('map-pin--hover');
-    });
-    document.getElementById('listing-list')?.addEventListener('mouseout', (e) => {
-        const card = e.target.closest('[data-listing]');
-        const m = card && markers.get(card.dataset.listing);
-        if (m) m.getElement()?.querySelector('.map-pin')?.classList.remove('map-pin--hover');
-    });
+    // Hover or focus a card -> highlight its pin.
+    const pinOf = (e) => {
+        const card = e.target.closest?.('[data-listing]');
+        return card ? markers.get(card.dataset.listing)?.getElement()?.querySelector('.map-pin') : null;
+    };
+    for (const [on, off] of [['mouseover', 'mouseout'], ['focusin', 'focusout']]) {
+        list?.addEventListener(on, (e) => pinOf(e)?.classList.add('map-pin--hover'));
+        list?.addEventListener(off, (e) => pinOf(e)?.classList.remove('map-pin--hover'));
+    }
 
     // Viewport -> debounced list refresh; filters.js merges the bbox into the request.
     let timer = null;
-    const refresh = () => {
+    map.on('moveend', () => {
         clearTimeout(timer);
         timer = setTimeout(() => document.body.dispatchEvent(new Event('refreshListings')), 300);
-    };
-    map.on('moveend zoomend', refresh);
+    });
+
+    // "Near me": centre on the user's position; nothing leaves the browser except the bbox.
+    const locate = layout.querySelector('#locate-me');
+    if (locate && 'geolocation' in navigator) {
+        locate.hidden = false;
+        locate.addEventListener('click', () => {
+            locate.disabled = true;
+            navigator.geolocation.getCurrentPosition(
+                (pos) => { map.setView([pos.coords.latitude, pos.coords.longitude], 15); locate.disabled = false; },
+                () => { locate.disabled = false; },
+                { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 },
+            );
+        });
+    }
 
     window.__KODIMAP__ = { map };
+    requestAnimationFrame(() => map.invalidateSize());
 }

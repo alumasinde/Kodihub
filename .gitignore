@@ -10,3 +10,4 @@ Thumbs.db
 /var/ratelimit/
 /var/sessions/
 .phpunit.result.cache
+/var/tmp-photos/

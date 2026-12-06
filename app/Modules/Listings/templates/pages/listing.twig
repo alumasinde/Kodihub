@@ -1,90 +1,187 @@
 {% extends 'base.twig' %}
 
-{% block title %}{{ listing.categoryLabel }} — {{ listing.buildingName }}, {{ listing.areaName }} | {{ app.name }}{% endblock %}
+{% set nav_active = 'properties' %}
+{% import _self as ui %}
+
+{% macro reveal_zone(listing) %}
+    <div class="reveal-zone u-row">
+        <button class="btn" type="button"
+                hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "call"}'
+                hx-target="closest .reveal-zone" hx-swap="innerHTML" hx-include="#listing-csrf">
+            {% include 'components/icon.twig' with { name: 'phone' } only %} Call
+        </button>
+        <button class="btn btn--wa" type="button"
+                hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "whatsapp"}'
+                hx-target="closest .reveal-zone" hx-swap="innerHTML" hx-include="#listing-csrf">
+            {% include 'components/icon.twig' with { name: 'whatsapp' } only %} WhatsApp
+        </button>
+    </div>
+{% endmacro %}
 
 {% block body %}
-<div class="u-page-md u-flush-head">
-    {% if listing.photoKeys|length %}
-        <div class="gallery" aria-label="Photos">
-            {% for key in listing.photoKeys %}
-                <img src="/files/{{ key }}" alt="{{ listing.categoryLabel }} photo {{ loop.index }}" {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>
-            {% endfor %}
+<main class="page page--listing">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <div class="listing-head">
+        <div class="listing-head__main">
+            <div class="u-row">
+                {% if live %}
+                    {% include 'components/badge.twig' with { label: listing.fieldVerifiedAt ? 'Field verified' : 'Verified', tone: 'verified', icon: 'circle-check' } only %}
+                    {% if listing.isDirect %}
+                        {% include 'components/badge.twig' with { label: 'Direct deal', tone: 'ok', icon: 'handshake' } only %}
+                    {% endif %}
+                {% else %}
+                    {% include 'components/badge.twig' with { label: 'No longer listed', tone: 'warn', icon: 'clock' } only %}
+                {% endif %}
+            </div>
+            <h1>{{ listing.categoryLabel }} — {{ listing.buildingName }}</h1>
+            <p class="muted listing-head__loc">
+                {% include 'components/icon.twig' with { name: 'map-pin' } only %}
+                {{ listing.areaName }}{{ building and building.street ? ' · ' ~ building.street : '' }}
+            </p>
         </div>
-    {% endif %}
-
-    <div class="u-stack u-mt-4">
-        <div>
-            {% if live %}
-                {% include 'components/badge.twig' with { label: listing.fieldVerifiedAt ? 'Field verified' : 'Verified', tone: 'verified', icon: 'circle-check' } only %}
-                <span class="muted">{{ listing.verifiedAgo(now) }}</span>
-            {% else %}
-                {% include 'components/badge.twig' with { label: 'No longer listed', tone: 'warn', icon: 'clock' } only %}
-            {% endif %}
+        <div class="stat-cards">
+            <div class="stat-card">
+                <small>Rent</small>
+                <b class="mono">KSh {{ listing.rent|number_format(0, '.', ',') }}<span class="stat-card__per">/mo</span></b>
+            </div>
+            <div class="stat-card">
+                <small>Move-in</small>
+                <b class="mono">KSh {{ listing.moveInCost|number_format(0, '.', ',') }}</b>
+            </div>
+            <div class="stat-card">
+                <small>Verified</small>
+                <b>{{ live ? listing.verifiedAgo(now)|replace({'Verified ': ''}) : '—' }}</b>
+            </div>
         </div>
-
-        <h1>{{ listing.categoryLabel }} — {{ listing.buildingName }}</h1>
-        <p class="muted">{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ listing.areaName }}</p>
-
-        <div class="u-row">
-            <span class="listing-row__price mono">KSh {{ listing.rent|number_format(0, '.', ',') }}/mo</span>
-        </div>
-
-        <section class="card u-pad">
-            <h2 class="u-flush-head">Total move-in cost: KSh {{ listing.moveInCost|number_format(0, '.', ',') }}</h2>
-            <dl class="cost-list">
-                <div><dt>Rent</dt><dd class="mono">KSh {{ listing.rent|number_format(0, '.', ',') }}</dd></div>
-                <div><dt>Deposit ({{ listing.depositMonths }}× rent)</dt><dd class="mono">KSh {{ (listing.rent * listing.depositMonths)|number_format(0, '.', ',') }}</dd></div>
-                {% if listing.waterDeposit %}<div><dt>Water deposit</dt><dd class="mono">KSh {{ listing.waterDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
-                {% if listing.powerDeposit %}<div><dt>Power deposit</dt><dd class="mono">KSh {{ listing.powerDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
-                {% if listing.agentFee %}<div><dt>Agent fee</dt><dd class="mono">KSh {{ listing.agentFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
-                {% if listing.viewingFee %}<div><dt>Viewing fee</dt><dd class="mono">KSh {{ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
-            </dl>
-            {% if listing.direct %}
-                <p>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal — no agent fee.</p>
-            {% endif %}
-        </section>
-
-        <section class="card u-pad">
-            <h2 class="u-flush-head">Details</h2>
-            <ul class="fact-list">
-                {% if listing.floor %}<li>{% include 'components/icon.twig' with { name: 'building-2' } only %} {{ listing.floor }} floor</li>{% endif %}
-                {% if listing.powerTypeCode %}<li>{% include 'components/icon.twig' with { name: 'zap' } only %} {{ lookup_label('power_types', listing.powerTypeCode) }}{% if listing.hasThreePhase %} (three-phase){% endif %}</li>{% endif %}
-                {% if listing.frontageM %}<li>{% include 'components/icon.twig' with { name: 'ruler' } only %} {{ listing.frontageM }} m frontage</li>{% endif %}
-                {% if not listing.hasFreeViewing %}<li>{% include 'components/icon.twig' with { name: 'banknote' } only %} Viewing fee applies</li>{% endif %}
-            </ul>
-            {% if listing.description %}<p>{{ listing.description }}</p>{% endif %}
-        </section>
-
-        {% if distances|length %}
-            <section class="card u-pad">
-                <h2 class="u-flush-head">Around this place</h2>
-                <ul class="fact-list">
-                    {% for d in distances %}
-                        <li>{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ d.distance_m }} m to {{ d.place }} <span class="muted">({{ d.place_type }})</span></li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
     </div>
-</div>
+
+    <div class="listing-layout">
+        <div class="listing-main">
+            {% if listing.photoKeys|length %}
+                <div class="listing-gallery" data-gallery>
+                    <div class="listing-gallery__track">
+                        {% for key in listing.photoKeys %}
+                            <img src="/files/{{ key }}" alt="{{ listing.categoryLabel }} photo {{ loop.index }} of {{ listing.photoKeys|length }}"
+                                 {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>
+                        {% endfor %}
+                    </div>
+                    <span class="listing-gallery__count" data-gal-count>
+                        {% include 'components/icon.twig' with { name: 'camera' } only %} {{ listing.photoKeys|length }} photos
+                    </span>
+                    {% if listing.photoKeys|length > 1 %}
+                        <button class="listing-gallery__nav listing-gallery__nav--prev" type="button" data-gal-prev aria-label="Previous photo" hidden>
+                            {% include 'components/icon.twig' with { name: 'chevron-left' } only %}
+                        </button>
+                        <button class="listing-gallery__nav listing-gallery__nav--next" type="button" data-gal-next aria-label="Next photo" hidden>
+                            {% include 'components/icon.twig' with { name: 'chevron-right' } only %}
+                        </button>
+                        <div class="listing-gallery__thumbs" hidden>
+                            {% for key in listing.photoKeys %}
+                                <button type="button" data-gal-to="{{ loop.index0 }}" aria-label="Photo {{ loop.index }}"
+                                        {% if loop.first %}class="is-active"{% endif %}>
+                                    <img src="/files/{{ key|replace({'.webp': '_thumb.webp'}) }}" alt="" loading="lazy">
+                                </button>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                </div>
+            {% endif %}
+
+            <section class="card u-pad">
+                <h2 class="u-flush-head">About this {{ listing.categoryLabel|lower }}</h2>
+                {% if listing.description %}
+                    <p>{{ listing.description }}</p>
+                {% else %}
+                    <p>
+                        A verified {{ listing.categoryLabel|lower }} at {{ listing.buildingName }} in
+                        {{ listing.areaName }} — confirmed vacant
+                        {{ listing.lastVerifiedAt ? listing.verifiedAgo(now)|lower : 'recently' }}.
+                        Rent KSh {{ listing.rent|number_format(0, '.', ',') }} a month with a total
+                        move-in cost of KSh {{ listing.moveInCost|number_format(0, '.', ',') }}.
+                    </p>
+                {% endif %}
+            </section>
+
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Total move-in cost: <span class="mono">KSh {{ listing.moveInCost|number_format(0, '.', ',') }}</span></h2>
+                <dl class="cost-list">
+                    <div><dt>Rent</dt><dd class="mono">KSh {{ listing.rent|number_format(0, '.', ',') }}</dd></div>
+                    <div><dt>Deposit ({{ listing.depositMonths }}× rent)</dt><dd class="mono">KSh {{ (listing.rent * listing.depositMonths)|number_format(0, '.', ',') }}</dd></div>
+                    {% if listing.waterDeposit %}<div><dt>Water deposit</dt><dd class="mono">KSh {{ listing.waterDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                    {% if listing.powerDeposit %}<div><dt>Power deposit</dt><dd class="mono">KSh {{ listing.powerDeposit|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                    {% if listing.agentFee %}<div><dt>Agent fee</dt><dd class="mono">KSh {{ listing.agentFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                    {% if listing.viewingFee %}<div><dt>Viewing fee</dt><dd class="mono">KSh {{ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>{% endif %}
+                </dl>
+                {% if listing.isDirect %}
+                    <p>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal — no agent fee.</p>
+                {% endif %}
+            </section>
+
+            {% if amenities|length %}
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">Amenities</h2>
+                    <ul class="amenity-grid">
+                        {% for a in amenities %}
+                            <li>{% include 'components/icon.twig' with { name: a.icon } only %} {{ a.label }}</li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
+
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Details</h2>
+                <dl class="cost-list">
+                    <div><dt>Type</dt><dd>{{ listing.categoryLabel }}</dd></div>
+                    {% if listing.floor %}<div><dt>Floor</dt><dd>{{ listing.floor }}</dd></div>{% endif %}
+                    {% if listing.frontageM %}<div><dt>Frontage</dt><dd>{{ listing.frontageM }} m</dd></div>{% endif %}
+                    {% if listing.powerTypeCode %}
+                        <div><dt>Power</dt><dd>{{ lookup_label('power_types', listing.powerTypeCode) }}{% if listing.hasThreePhase %} (three-phase){% endif %}</dd></div>
+                    {% endif %}
+                    <div><dt>Viewing</dt><dd>{{ listing.hasFreeViewing ? 'Free' : 'KSh ' ~ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>
+                    <div><dt>Agent</dt><dd>{{ listing.isDirect ? 'None — direct deal' : 'KSh ' ~ listing.agentFee|number_format(0, '.', ',') }}</dd></div>
+                </dl>
+            </section>
+
+            {% if distances|length %}
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">Around this place</h2>
+                    <ul class="fact-list">
+                        {% for d in distances %}
+                            <li>{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ d.distance_m }} m to {{ d.place }} <span class="muted">({{ d.place_type }})</span></li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
+        </div>
+
+        <aside class="listing-side">
+            <div class="card u-pad contact-card">
+                <p class="contact-card__name"><b>{{ listing.buildingName }}</b><br>
+                    <span class="muted">{{ listing.categoryLabel }} · {{ listing.areaName }}</span></p>
+                {% if live %}
+                    {{ ui.reveal_zone(listing) }}
+                    <p class="contact-card__note muted">
+                        {% include 'components/icon.twig' with { name: 'shield' } only %}
+                        Tap Call or WhatsApp to see the caretaker's number.
+                    </p>
+                {% else %}
+                    <p class="contact-card__note muted">This vacancy is no longer listed.</p>
+                {% endif %}
+                <button class="btn btn--ghost contact-card__report" type="button" data-modal-open="#report-dialog">
+                    {% include 'components/icon.twig' with { name: 'flag' } only %} Report this listing
+                </button>
+            </div>
+        </aside>
+    </div>
+</main>
 
 {% if live %}
     <div class="contact-bar">
-        <div id="reveal-target" class="u-grow u-row">
-            <button class="btn" type="button"
-                    hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "call"}'
-                    hx-target="#reveal-target" hx-swap="innerHTML" hx-include="#listing-csrf">
-                {% include 'components/icon.twig' with { name: 'phone' } only %} Call
-            </button>
-            <button class="btn btn--ghost" type="button"
-                    hx-post="/l/{{ listing.publicId }}/reveal" hx-vals='{"channel": "whatsapp"}'
-                    hx-target="#reveal-target" hx-swap="innerHTML" hx-include="#listing-csrf">
-                {% include 'components/icon.twig' with { name: 'whatsapp' } only %} WhatsApp
-            </button>
-            <button class="btn btn--ghost" type="button" data-modal-open="#report-dialog">
-                {% include 'components/icon.twig' with { name: 'flag' } only %} Report
-            </button>
-        </div>
+        {{ ui.reveal_zone(listing) }}
+        <button class="btn btn--ghost" type="button" data-modal-open="#report-dialog">
+            {% include 'components/icon.twig' with { name: 'flag' } only %}
+        </button>
     </div>
     {{ csrf_field()|replace({'name="_token"': 'name="_token" id="listing-csrf"'})|raw }}
 

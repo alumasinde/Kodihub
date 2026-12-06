@@ -23,4 +23,9 @@ return [
         'sender_id' => Env::string('SMS_SENDER_ID', 'KODIHUB'),
         'keyword' => Env::string('SMS_KEYWORD', 'KODI'),
     ],
+    // Shown on /contact and in the header WhatsApp shortcut. Empty = hidden.
+    'contact' => [
+        'whatsapp' => Env::string('APP_WHATSAPP', ''),
+        'email' => Env::string('APP_EMAIL', ''),
+    ],
 ];

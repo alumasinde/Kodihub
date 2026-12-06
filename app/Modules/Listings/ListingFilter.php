@@ -12,6 +12,9 @@ use App\Shared\Support\Geo\BoundingBox;
  */
 final class ListingFilter
 {
+    /**
+     * @param list<int>|null $areaIds Scope to these areas (SEO landing pages include a town's estates).
+     */
     public function __construct(
         public readonly ?BoundingBox $box = null,
         public readonly ?string $kind = null,
@@ -19,8 +22,21 @@ final class ListingFilter
         public readonly ?int $maxMoveIn = null,
         public readonly bool $directOnly = false,
         public readonly bool $freeViewingOnly = false,
+        public readonly ?array $areaIds = null,
     ) {
     }
+
+    /** Widest viewport one request may cover (≈ 110 km): Nairobi + Kiambu fit comfortably. */
+    public const MAX_BOX_DEGREES = 1.0;
+
+    /**
+     * Kind codes plus the URL words people and SEO links use (`/map?kind=houses`,
+     * the seo.groups slugs). Anything else is dropped rather than matching nothing.
+     */
+    private const KIND_ALIASES = [
+        'house' => 'house', 'houses' => 'house', 'homes' => 'house',
+        'shop' => 'shop', 'shops' => 'shop', 'business' => 'shop', 'business_premises' => 'shop',
+    ];
 
     /** @param array<string, mixed> $query */
     public static function fromQuery(array $query): self
@@ -29,15 +45,18 @@ final class ListingFilter
         $bbox = isset($query['bbox']) && is_string($query['bbox']) ? $query['bbox'] : '';
         if ($bbox !== '') {
             try {
-                $box = BoundingBox::fromQuery($bbox);
+                // A zoomed-out world view would scan every listing; keep one request to a region.
+                $box = BoundingBox::fromQuery($bbox)->limitedTo(self::MAX_BOX_DEGREES);
             } catch (\InvalidArgumentException) {
                 $box = null;
             }
         }
 
+        $kind = self::code(is_string($query['kind'] ?? null) ? str_replace('-', '_', $query['kind']) : null);
+
         return new self(
             $box,
-            self::code($query['kind'] ?? null),
+            $kind === null ? null : (self::KIND_ALIASES[$kind] ?? null),
             self::code($query['category'] ?? null),
             self::positiveInt($query['max_move_in'] ?? null),
             ($query['direct'] ?? '') === '1',

@@ -1,0 +1,60 @@
+{% extends 'base.twig' %}
+
+{% set nav_active = 'properties' %}
+
+{% block body %}
+<main class="page u-page-md">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <h1>Rentals in {{ area.name }}</h1>
+    <p class="muted">{{ area.label() }} — every listing below was confirmed vacant in the last 7 days.</p>
+
+    {% if area.guide %}
+        <section class="card u-pad">
+            <h2 class="card__title">Living in {{ area.name }}</h2>
+            <p>{{ area.guide }}</p>
+        </section>
+    {% endif %}
+
+    {% if types|length %}
+        <section class="u-mt-4" aria-label="Search by type">
+            <h2>Search {{ area.name }} by type</h2>
+            <div class="chips">
+                {% for t in types %}
+                    <a class="chip" href="{{ t.url }}">{{ t.label }} <span class="chip__count">{{ t.count }}</span></a>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    {% if children|length %}
+        <section class="u-mt-4" aria-label="Estates">
+            <h2>Estates in {{ area.name }}</h2>
+            <div class="chips">
+                {% for child in children %}
+                    <a class="chip" href="/areas/{{ child.slug }}">{{ child.name }}</a>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    <section class="u-mt-4" aria-label="Live listings">
+        <div class="section-head">
+            <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Live in {{ area.name }}</h2>
+            <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ listings|length }} listing{{ listings|length == 1 ? '' : 's' }}</span>
+        </div>
+
+        <div class="u-stack">
+            {% for listing in listings %}
+                {% include 'components/listing-card.twig' with { listing: listing, now: now } only %}
+            {% else %}
+                <div class="card u-pad-lg u-center">
+                    <h3 class="card__title">Nothing live in {{ area.name }} yet</h3>
+                    <p class="muted">Vacancies here get verified and posted as they open — check back soon, or browse the map.</p>
+                    <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+</main>
+{% endblock %}
