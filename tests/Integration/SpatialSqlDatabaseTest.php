@@ -43,8 +43,8 @@ final class SpatialSqlDatabaseTest extends DatabaseTestCase
         $db->beginTransaction();
         try {
             $db->prepare(
-                "INSERT INTO buildings (public_id, name, location, area, created_at)
-                 VALUES (:pid, 'Probe Court', {$sql->geometryFromText(':loc')}, 'Ruaka', :at)"
+                "INSERT INTO buildings (public_id, name, location, area_id, created_at)
+                 VALUES (:pid, 'Probe Court', {$sql->geometryFromText(':loc')}, (SELECT id FROM areas WHERE slug = 'ruaka'), :at)"
             )->execute([
                 'pid' => (new PublicId($clock))->generate(),
                 'loc' => $sql->pointWkt($point),

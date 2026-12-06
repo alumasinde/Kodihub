@@ -21,6 +21,19 @@ use App\Core\Security\TrustedProxy;
 use App\Core\Security\Turnstile;
 use App\Core\SystemController;
 use App\Core\View;
+use App\Modules\Accounts\AuthService;
+use App\Modules\Accounts\AuthSessionRepository;
+use App\Modules\Accounts\Http\LoginController;
+use App\Modules\Accounts\LoginCodeRepository;
+use App\Modules\Accounts\Middleware\AuthMiddleware;
+use App\Modules\Accounts\Middleware\PermissionMiddleware;
+use App\Modules\Accounts\UserRepository;
+use App\Modules\Buildings\BuildingRepository;
+use App\Modules\Buildings\BuildingService;
+use App\Modules\Buildings\Http\BuildingsController;
+use App\Modules\Buildings\Jobs\ComputePlaceDistancesJob;
+use App\Modules\Seo\AreaRepository;
+use App\Modules\Seo\SeoVocabulary;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Http\CurlHttpClient;
 use App\Shared\Http\HttpClient;
@@ -147,6 +160,24 @@ return [
         assert($db instanceof PDO);
 
         return SpatialSql::detect($db);
+    },
+
+    // ---- SEO (design §15) -------------------------------------------------------------------
+
+    'seo.areas' => static function (Container $c): AreaRepository {
+        return new AreaRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'seo.vocabulary' => static function (Container $c): SeoVocabulary {
+        $lookups = $c->get('lookups');
+        assert($lookups instanceof LookupService);
+
+        return new SeoVocabulary($c->get('config')->section('seo'), $lookups);
     },
 
     // Audit rows join the caller's transaction (same connection).
@@ -427,11 +458,8 @@ return [
 
         return new UploadController(
             $c->get('uploads'),
-            $c->get('hasher'),
             $config->int('storage.upload.max_bytes', 8388608),
             $mimes,
-            // Anonymous uploads are a development aid only; production always needs a signed-in user.
-            $config->bool('storage.upload.allow_anonymous') && $config->string('app.env') !== 'production',
         );
     },
 
@@ -506,6 +534,7 @@ return [
         return new SecurityHeaders(
             str_starts_with($config->string('app.url'), 'https://'),
             is_string($host) ? $host : '',
+            $config->string('security.turnstile.site_key') !== '',
         );
     },
 
@@ -535,6 +564,127 @@ return [
             is_string($csrf['field'] ?? null) ? $csrf['field'] : '_token',
             array_values(array_filter($skip, 'is_string')),
         );
+    },
+
+    // ---- Accounts (design §8) -------------------------------------------------------------
+
+    'accounts.users' => static function (Container $c): UserRepository {
+        return new UserRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('lookups'));
+    },
+
+    'accounts.login_codes' => static function (Container $c): LoginCodeRepository {
+        return new LoginCodeRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'accounts.sessions' => static function (Container $c): AuthSessionRepository {
+        return new AuthSessionRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'auth' => static function (Container $c): AuthService {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $loginCode = $config->section('security')['login_code'] ?? [];
+        $session = $config->section('security')['session'] ?? [];
+
+        return new AuthService(
+            $c->get('accounts.users'),
+            $c->get('accounts.login_codes'),
+            $c->get('accounts.sessions'),
+            $c->get('notifications'),
+            $c->get('hasher'),
+            $c->get('secretbox'),
+            $c->get('public_id'),
+            $c->get('audit'),
+            $clock,
+            (int) ($loginCode['ttl'] ?? 300),
+            (int) ($loginCode['max_attempts'] ?? 5),
+            (int) ($loginCode['lockout'] ?? 1800),
+            (int) ($session['idle_timeout_staff'] ?? 1800),
+            (int) ($session['idle_timeout_caretaker'] ?? 604800),
+        );
+    },
+
+    'middleware.auth' => static function (Container $c): AuthMiddleware {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AuthMiddleware($c->get('accounts.users'), $c->get('accounts.sessions'), $c->get('auth'), $clock);
+    },
+
+    'middleware.perm' => static fn (): PermissionMiddleware => new PermissionMiddleware(),
+
+    'controller.login' => static function (Container $c): LoginController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new LoginController(
+            $c->get('view'),
+            $c->get('auth'),
+            $c->get('accounts.users'),
+            $c->get('turnstile'),
+            $clock,
+            $c->get('config')->string('app.name', 'KodiHub'),
+        );
+    },
+
+    // ---- Buildings (design §5, §10 flow D) -----------------------------------------------
+
+    'buildings.repository' => static function (Container $c): BuildingRepository {
+        return new BuildingRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('spatial'));
+    },
+
+    'buildings.service' => static function (Container $c): BuildingService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new BuildingService(
+            $c->get('buildings.repository'),
+            $c->get('queue'),
+            $c->get('public_id'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    'controller.buildings' => static function (Container $c): BuildingsController {
+        $config = $c->get('config');
+
+        return new BuildingsController(
+            $c->get('view'),
+            $c->get('buildings.service'),
+            $c->get('buildings.repository'),
+            $c->get('lookups'),
+            $c->get('seo.areas'),
+            $c->get('hasher'),
+            $config->string('app.map.center', '-1.2085,36.7880'),
+            $config->string('app.map.tile_url'),
+        );
+    },
+
+    // Nearest place per type (design flow D); queued by BuildingService on every save.
+    'job.buildings.place_distances' => static function (Container $c): ComputePlaceDistancesJob {
+        return new ComputePlaceDistancesJob($c->get('buildings.repository'), $c->get('lookups'));
     },
 
     // Design pipeline order: TrustedProxy -> SecurityHeaders -> RateLimit -> Session -> Csrf.

@@ -1,0 +1,58 @@
+{% extends 'base.twig' %}
+
+{% block title %}My buildings — {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head u-flush-head">
+        <h2>{% include 'components/icon.twig' with { name: 'building-2' } only %} My buildings</h2>
+        <a class="btn btn--sm u-ml-auto" href="/my/buildings/new">
+            {% include 'components/icon.twig' with { name: 'plus' } only %} Add building
+        </a>
+    </div>
+
+    {% if buildings is empty %}
+        <div class="card u-pad-lg u-center">
+            <h3 class="card__title">No buildings yet</h3>
+            <p class="muted">Add your building once — pin it on the map and note water, security and fibre.</p>
+            <a class="btn" href="/my/buildings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Add building</a>
+        </div>
+    {% else %}
+        <div class="u-stack">
+            {% for row in buildings %}
+                {% set b = row.building %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <h3 class="card__title"><a href="/my/buildings/{{ b.publicId }}/edit">{{ b.name }}</a></h3>
+                            <p class="card__meta">
+                                {% include 'components/icon.twig' with { name: 'map-pin' } only %}
+                                {{ b.areaName }}{% if b.street %}, {{ b.street }}{% endif %}
+                            </p>
+                            <div class="card__badges">
+                                {% if b.hasGate %}{% include 'components/badge.twig' with { label: 'Gate', tone: 'ok', icon: 'shield' } only %}{% endif %}
+                                {% if b.hasGuard %}{% include 'components/badge.twig' with { label: 'Guard', tone: 'ok', icon: 'shield' } only %}{% endif %}
+                                {% if b.hasCctv %}{% include 'components/badge.twig' with { label: 'CCTV', tone: 'ok', icon: 'eye' } only %}{% endif %}
+                                {% if b.hasParking %}{% include 'components/badge.twig' with { label: 'Parking', tone: 'ok', icon: 'key-round' } only %}{% endif %}
+                                {% if b.waterDaysPerWeek %}
+                                    {% include 'components/badge.twig' with { label: 'Water ' ~ b.waterDaysPerWeek ~ '×/wk', tone: 'plain', icon: 'droplet' } only %}
+                                {% endif %}
+                            </div>
+                            {% if row.distances is not empty %}
+                                <p class="card__meta u-mt-2">
+                                    {% for d in row.distances %}
+                                        {{ d.distance_m }} m to {{ d.place }}{% if not loop.last %} · {% endif %}
+                                    {% endfor %}
+                                </p>
+                            {% endif %}
+                        </div>
+                        <a class="btn btn--ghost btn--sm" href="/my/buildings/{{ b.publicId }}/edit">
+                            {% include 'components/icon.twig' with { name: 'pencil' } only %} Edit
+                        </a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

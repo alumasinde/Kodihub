@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace App\Shared\Storage\Http;
 
-use App\Core\Http\HttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
-use App\Core\Http\Session;
-use App\Core\Security\Hasher;
 use App\Shared\Storage\Uploads\Upload;
 use App\Shared\Storage\Uploads\UploadError;
 use App\Shared\Storage\Uploads\UploadOwner;
@@ -27,10 +24,8 @@ final class UploadController
     /** @param list<string> $accept */
     public function __construct(
         private readonly UploadService $uploads,
-        private readonly Hasher $hasher,
         private readonly int $maxBytes,
         private readonly array $accept,
-        private readonly bool $allowAnonymous,
     ) {
     }
 
@@ -110,24 +105,12 @@ final class UploadController
         return $out;
     }
 
-    /**
-     * Signed-in user (Accounts, M9). Until then, and only where UPLOADS_ALLOW_ANONYMOUS is on
-     * outside production, the browser session owns the upload.
-     */
+    /** The 'auth' route middleware guarantees a user_id in the session. */
     private function owner(Request $request): UploadOwner
     {
-        $session = $request->attribute('session');
-        if ($session instanceof Session) {
-            $userId = $session->get('user_id');
-            if (is_int($userId) || (is_string($userId) && ctype_digit($userId))) {
-                return UploadOwner::user((int) $userId);
-            }
-            if ($this->allowAnonymous && $session->existed()) {
-                return UploadOwner::session($this->hasher->keyed('upload|' . $session->id()));
-            }
-        }
+        $userId = $request->attribute('user_id');
 
-        throw HttpException::unauthorized('Sign in to upload photos.');
+        return UploadOwner::user(is_scalar($userId) ? (int) $userId : 0);
     }
 
     /** @param \Closure(): Response $action */

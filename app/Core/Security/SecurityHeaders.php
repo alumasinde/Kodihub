@@ -11,12 +11,14 @@ use App\Core\Http\Response;
 final class SecurityHeaders implements Middleware
 {
     /**
-     * @param bool  $https    Send HSTS only when the site is served over TLS.
+     * @param bool  $https     Send HSTS only when the site is served over TLS.
      * @param string $tileHost Map tile host allowed in img-src ('' for none).
+     * @param bool   $turnstile Allow Cloudflare Turnstile's script and frame origins.
      */
     public function __construct(
         private readonly bool $https,
         private readonly string $tileHost,
+        private readonly bool $turnstile = false,
     ) {
     }
 
@@ -30,16 +32,24 @@ final class SecurityHeaders implements Middleware
             $imgSrc .= " https://{$this->tileHost} https://*.{$this->tileHost}";
         }
 
+        $scriptSrc = "'self' 'nonce-{$nonce}'";
+        $frameSrc = "'none'";
+        if ($this->turnstile) {
+            $scriptSrc .= ' https://challenges.cloudflare.com';
+            $frameSrc = 'https://challenges.cloudflare.com';
+        }
+
         $response
             ->withHeader('Content-Security-Policy', implode('; ', [
                 "default-src 'self'",
-                "script-src 'self' 'nonce-{$nonce}'",
+                "script-src {$scriptSrc}",
                 "style-src 'self'",
                 "img-src {$imgSrc}",
                 "connect-src 'self'",
                 "font-src 'self'",
                 "base-uri 'self'",
                 "form-action 'self'",
+                "frame-src {$frameSrc}",
                 "frame-ancestors 'none'",
             ]))
             ->withHeader('X-Content-Type-Options', 'nosniff')

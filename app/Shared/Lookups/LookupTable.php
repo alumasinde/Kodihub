@@ -29,6 +29,7 @@ final class LookupTable
     public const UPLOAD_STATUSES = 'upload_statuses';
     public const ROLES = 'roles';
     public const PERMISSIONS = 'permissions';
+    public const AREA_LEVELS = 'area_levels';
 
     public const ALL = [
         self::PROPERTY_KINDS,
@@ -48,6 +49,7 @@ final class LookupTable
         self::UPLOAD_STATUSES,
         self::ROLES,
         self::PERMISSIONS,
+        self::AREA_LEVELS,
     ];
 
     /** Extra integer columns per table (parent links). */

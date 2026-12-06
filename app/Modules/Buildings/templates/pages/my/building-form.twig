@@ -1,0 +1,143 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ building ? 'Edit' : 'Add' }} building — {{ app.name }}{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/vendor/leaflet/1.9.4/leaflet.css">
+<script defer src="/assets/vendor/leaflet/1.9.4/leaflet.js"></script>
+{% endblock %}
+
+{% set nav_active = 'properties' %}
+
+{% block body %}
+<main class="page u-page-md">
+    <h2>{% include 'components/icon.twig' with { name: 'building-2' } only %} {{ building ? 'Edit ' ~ building.name : 'Add building' }}</h2>
+
+    {% if saved|default(false) %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Building saved.' } only %}
+    {% endif %}
+    {% if pin_outside|default(false) %}
+        <div class="card u-pad" role="alert">
+            {% include 'components/icon.twig' with { name: 'triangle-alert' } only %}
+            The pin is outside {{ building.areaName }}. Check the pin and the area before you list units here.
+        </div>
+    {% endif %}
+
+    <div class="card u-pad-lg">
+        <form method="post" action="{{ building ? '/my/buildings/' ~ building.publicId : '/my/buildings' }}">
+            {{ csrf_field() }}
+
+            <div class="field">
+                <label for="f-name">Building name</label>
+                <input id="f-name" name="name" required maxlength="120" value="{{ building ? building.name : '' }}" placeholder="e.g. Ruaka Heights">
+            </div>
+
+            <div class="field">
+                <label>Location <span class="muted">— click the map to pin the entrance</span></label>
+                <div class="pin-map">
+                    <div id="pin-map" class="pin-map__map"></div>
+                    <span class="pin-map__hint">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Click or drag the pin</span>
+                </div>
+                <input type="hidden" id="f-lat" name="lat" value="{{ building ? building.location.lat : '' }}">
+                <input type="hidden" id="f-lng" name="lng" value="{{ building ? building.location.lng : '' }}">
+                <p class="muted u-mt-2" id="pin-readout">
+                    {{ building ? 'Pinned at ' ~ building.location.lat|number_format(5) ~ ', ' ~ building.location.lng|number_format(5) : 'No pin yet' }}
+                </p>
+            </div>
+
+            <div class="field">
+                <label for="f-area">Area</label>
+                <select id="f-area" name="area" required>
+                    <option value="">Choose the area</option>
+                    {% for a in areas %}
+                        <option value="{{ a.slug }}" {% if building and building.areaId == a.id %}selected{% endif %}>{{ a.label() }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="f-street">Street <span class="muted">(optional)</span></label>
+                <input id="f-street" name="street" maxlength="120" value="{{ building and building.street ? building.street : '' }}" placeholder="e.g. Limuru Rd">
+            </div>
+
+            <div class="field">
+                <label for="f-water">Water source</label>
+                <select id="f-water" name="water_source">
+                    <option value="">—</option>
+                    {% for w in lookups('water_sources') %}
+                        <option value="{{ w.code }}" {% if building and building.waterSourceId == w.id %}selected{% endif %}>{{ w.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="f-days">Water days per week <span class="muted">(optional)</span></label>
+                <input id="f-days" name="water_days_per_week" type="number" min="1" max="7" inputmode="numeric" value="{{ building and building.waterDaysPerWeek ? building.waterDaysPerWeek : '' }}" placeholder="e.g. 3">
+            </div>
+
+            <div class="field">
+                <label>Security & parking</label>
+                <div class="check-row">
+                    {% for f in [
+                        { name: 'has_gate', label: 'Gate', on: building ? building.hasGate : false },
+                        { name: 'has_guard', label: 'Guard', on: building ? building.hasGuard : false },
+                        { name: 'has_cctv', label: 'CCTV', on: building ? building.hasCctv : false },
+                        { name: 'has_parking', label: 'Parking', on: building ? building.hasParking : false },
+                    ] %}
+                        <label><input type="checkbox" name="{{ f.name }}" value="1" {% if f.on %}checked{% endif %}> {{ f.label }}</label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Fibre providers</label>
+                <div class="check-row">
+                    {% for p in lookups('fibre_providers') %}
+                        <label><input type="checkbox" name="fibre[]" value="{{ p.code }}" {% if p.id in fibre_selected %}checked{% endif %}> {{ p.label }}</label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="u-row">
+                <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} {{ building ? 'Save changes' : 'Save building' }}</button>
+                <a class="btn btn--ghost" href="/my/buildings">Back to my buildings</a>
+            </div>
+        </form>
+    </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script nonce="{{ csp_nonce() }}">
+document.addEventListener('DOMContentLoaded', () => {
+    const el = document.getElementById('pin-map');
+    if (!el || typeof L === 'undefined') return;
+
+    const latInput = document.getElementById('f-lat');
+    const lngInput = document.getElementById('f-lng');
+    const readout = document.getElementById('pin-readout');
+    const [cLat, cLng] = {{ map_center|json_encode|raw }}.split(',').map(Number);
+    const hasPin = latInput.value !== '' && lngInput.value !== '';
+
+    const map = L.map(el).setView(hasPin ? [Number(latInput.value), Number(lngInput.value)] : [cLat, cLng], hasPin ? 17 : 14);
+    L.tileLayer({{ tile_url|json_encode|raw }}, { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+
+    const pinIcon = L.divIcon({
+        className: '',
+        html: '<span class="map-pin map-pin--brand"><svg class="icon"><use href="/assets/icons.svg#i-map-pin"/></svg></span>',
+        iconSize: [32, 32], iconAnchor: [16, 32],
+    });
+
+    let marker = null;
+    const setPin = (latlng) => {
+        if (marker) { marker.setLatLng(latlng); } else { marker = L.marker(latlng, { icon: pinIcon, draggable: true }).addTo(map); marker.on('dragend', () => setPin(marker.getLatLng())); }
+        latInput.value = latlng.lat.toFixed(7);
+        lngInput.value = latlng.lng.toFixed(7);
+        readout.textContent = `Pinned at ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}`;
+    };
+
+    if (hasPin) setPin({ lat: Number(latInput.value), lng: Number(lngInput.value) });
+    map.on('click', (e) => setPin(e.latlng));
+});
+</script>
+{% endblock %}

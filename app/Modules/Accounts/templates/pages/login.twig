@@ -1,0 +1,43 @@
+{% extends 'base.twig' %}
+{% block title %}Sign in — {{ app.name }}{% endblock %}
+
+{% block head %}
+    {% if turnstile_site_key %}
+        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+    {% endif %}
+{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Sign in</h1>
+    <p class="muted">We will text you a 6-digit code. No password needed.</p>
+
+    {% if error is defined and error %}
+        {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+    {% endif %}
+
+    <form method="post" action="/login/code">
+        {{ csrf_field() }}
+        <input type="hidden" name="next" value="{{ next|default('/') }}">
+        <input type="hidden" name="rendered_at" value="{{ rendered_at }}">
+
+        <div class="field">
+            <label for="phone">Mobile number</label>
+            <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel"
+                   placeholder="0712 345 678" value="{{ phone|default('') }}" required>
+        </div>
+
+        {# Honeypot: hidden from humans, bots fill it. #}
+        <div class="field u-hidden-field" aria-hidden="true">
+            <label for="website">Website</label>
+            <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+        </div>
+
+        {% if turnstile_site_key %}
+            <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+        {% endif %}
+
+        <button class="btn" type="submit">Text me the code</button>
+    </form>
+</main>
+{% endblock %}

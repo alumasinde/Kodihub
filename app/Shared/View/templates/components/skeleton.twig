@@ -2,6 +2,6 @@
 <div aria-busy="true" aria-label="Loading">
     {% if media|default(false) %}<div class="skeleton skeleton--media"></div>{% endif %}
     {% for i in 1..(lines|default(3)) %}
-        <div class="skeleton skeleton--text" style="width: {{ random(range(60, 100)) }}%"></div>
+        <div class="skeleton skeleton--text skeleton--w{{ random([60, 70, 80, 90, 100]) }}"></div>
     {% endfor %}
 </div>

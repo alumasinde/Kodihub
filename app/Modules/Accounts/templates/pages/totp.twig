@@ -1,0 +1,37 @@
+{% extends 'base.twig' %}
+{% block title %}Authenticator — {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    {% if secret is defined %}
+        <h1>Set up your authenticator</h1>
+        <p class="muted">Staff accounts need a second factor. Add this to an authenticator app
+        (Google Authenticator, Authy, …), then enter the 6-digit code it shows.</p>
+        <div class="field">
+            <label>Manual entry key</label>
+            <code class="u-code-block">{{ secret }}</code>
+        </div>
+        <div class="field">
+            <label>Or paste this URI into the app</label>
+            <code class="u-code-block">{{ uri }}</code>
+        </div>
+    {% else %}
+        <h1>Authenticator code</h1>
+        <p class="muted">Enter the 6-digit code from your authenticator app.</p>
+    {% endif %}
+
+    {% if error is defined and error %}
+        {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+    {% endif %}
+
+    <form method="post" action="/login/totp">
+        {{ csrf_field() }}
+        <div class="field">
+            <label for="code">Code</label>
+            <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                   pattern="\d{6}" maxlength="6" placeholder="123456" required autofocus>
+        </div>
+        <button class="btn" type="submit">Continue</button>
+    </form>
+</main>
+{% endblock %}

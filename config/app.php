@@ -7,7 +7,7 @@ use App\Core\Env;
 return [
     'name' => Env::string('APP_NAME', 'KodiHub'),
     'tagline' => Env::string('APP_TAGLINE', 'Verified vacancies. Real move-in costs.'),
-    'color' => Env::string('APP_COLOR', '#0f766e'),
+    'color' => Env::string('APP_COLOR', '#ea580c'),
     'env' => Env::string('APP_ENV', 'production'),
     'debug' => Env::bool('APP_DEBUG', false),
     'url' => Env::string('APP_URL', 'https://kodihub.co.ke'),

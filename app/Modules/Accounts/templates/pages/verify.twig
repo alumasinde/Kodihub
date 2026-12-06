@@ -1,0 +1,40 @@
+{% extends 'base.twig' %}
+{% block title %}Enter your code — {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Enter your code</h1>
+    <p class="muted">We sent a 6-digit code to <strong>{{ phone }}</strong>. It lasts 5 minutes.</p>
+
+    {% if error is defined and error %}
+        {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+    {% endif %}
+
+    <form method="post" action="/login/verify">
+        {{ csrf_field() }}
+        <div class="field">
+            <label for="code">Code</label>
+            <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                   pattern="\d{6}" maxlength="6" placeholder="123456" required autofocus>
+        </div>
+
+        {% if new_user %}
+            <p class="muted">This number is new — tell us your name to create the account.</p>
+            <div class="field">
+                <label for="first_name">First name</label>
+                <input id="first_name" name="first_name" type="text" autocomplete="given-name" maxlength="60" required>
+            </div>
+            <div class="field">
+                <label for="last_name">Last name</label>
+                <input id="last_name" name="last_name" type="text" autocomplete="family-name" maxlength="60" required>
+            </div>
+        {% endif %}
+
+        <button class="btn" type="submit">Sign in</button>
+    </form>
+
+    <p class="muted u-mt-4">
+        Wrong number? <a href="/login">Go back</a>
+    </p>
+</main>
+{% endblock %}

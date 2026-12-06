@@ -23,10 +23,7 @@ final class JobRepositoryTest extends DatabaseTestCase
 
     protected function setUp(): void
     {
-        // Sorts before every real queue name. A live worker's claim scan locks the index
-        // record just past its queue's range (InnoDB does this even in READ COMMITTED), which
-        // would make these tests skip their own job; nothing scans past into '0…'.
-        $this->queue = '0_test_' . bin2hex(random_bytes(5));
+        $this->queue = 't_' . bin2hex(random_bytes(5));
         $this->repo = new JobRepository($this->db());
         $this->now = new DateTimeImmutable('2026-12-06 09:00:00');
     }

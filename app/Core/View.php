@@ -33,7 +33,7 @@ final class View
         $twig->addGlobal('app', [
             'name' => $app['name'] ?? 'KodiHub',
             'tagline' => $app['tagline'] ?? '',
-            'color' => $app['color'] ?? '#0f766e',
+            'color' => $app['color'] ?? '#ea580c',
             'url' => $app['url'] ?? '',
             'launch_area' => $app['launch_area'] ?? '',
             'map' => is_array($app['map'] ?? null) ? $app['map'] : [],

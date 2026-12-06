@@ -26,5 +26,6 @@ return [
         'notification.send' => ['handler' => 'job.notification.send', 'max_attempts' => 5],
         'notification.inbound' => ['handler' => 'job.notification.inbound'],
         'photo.process' => ['handler' => 'job.photo.process'],
+        'buildings.place_distances' => ['handler' => 'job.buildings.place_distances', 'max_attempts' => 3],
     ],
 ];

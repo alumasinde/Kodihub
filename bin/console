@@ -44,9 +44,11 @@ $commands = [
     'queue:failed'     => 'List failed jobs, newest first',
     'queue:retry'      => 'Put a failed job back on its queue: queue:retry <id|all>',
     'notify:test'      => 'Queue an SMS: notify:test <+2547…> [template, default test]',
+    'user:create'      => 'Create an account: user:create <+2547…> <first> <last> [--role=caretaker]',
     'reminders:send'   => 'Send due renewal reminders (M13)',
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
+    'seo:check'        => 'Check config/seo.php against the category and kind lookups',
 ];
 
 /** @var string $command */
@@ -67,7 +69,9 @@ $exit = match (true) {
     $command === 'queue:retry' => cmd_queue_retry($kernel, (string) ($argv[2] ?? '')),
     $command === 'storage:move' => cmd_storage_move($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')),
     $command === 'uploads:prune' => cmd_uploads_prune($kernel),
+    $command === 'seo:check' => cmd_seo_check($kernel),
     $command === 'notify:test' => cmd_notify_test($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? 'test')),
+    $command === 'user:create' => cmd_user_create($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -385,6 +389,54 @@ function cmd_notify_test(Kernel $kernel, string $to, string $template): int
     return 0;
 }
 
+/**
+ * Bootstrap accounts for local testing and staff onboarding (FieldOps pages
+ * will call the same repositories). Role must exist in the roles lookup table.
+ *
+ * @param list<string> $args
+ */
+function cmd_user_create(Kernel $kernel, array $args): int
+{
+    $phone = Phone::tryParse($args[0] ?? null);
+    $first = trim((string) ($args[1] ?? ''));
+    $last = trim((string) ($args[2] ?? ''));
+    $role = option($args, 'role') ?? 'caretaker';
+
+    if ($phone === null || $first === '' || $last === '') {
+        fwrite(STDERR, "Usage: user:create <+2547…> <first name> <last name> [--role=caretaker]\n");
+
+        return 1;
+    }
+
+    $c = $kernel->container();
+    $users = $c->get('accounts.users');
+    $lookups = $c->get('lookups');
+    $publicIds = $c->get('public_id');
+    $clock = $c->get('clock');
+    assert($users instanceof \App\Modules\Accounts\UserRepository && $lookups instanceof LookupService && $clock instanceof Clock);
+
+    if ($lookups->find('roles', $role) === null) {
+        fwrite(STDERR, "Unknown role '{$role}'.\n");
+
+        return 1;
+    }
+
+    if ($users->findByPhone($phone) !== null) {
+        fwrite(STDERR, 'An account already exists for ' . $phone->e164() . ".\n");
+
+        return 1;
+    }
+
+    $now = $clock->now();
+    $user = $users->create($publicIds->generate(), $first, $last, $phone, null, $now);
+    $users->addRole($user->id, $role);
+    $users->markPhoneVerified($user->id, $now);
+
+    echo "Created {$user->publicId}: {$first} {$last} <{$phone->e164()}> role={$role}\n";
+
+    return 0;
+}
+
 function cmd_uploads_prune(Kernel $kernel): int
 {
     $uploads = $kernel->container()->get('uploads');
@@ -432,6 +484,30 @@ function cmd_storage_move(Kernel $kernel, string $from, string $to): int
         }
     }
     echo "Moved {$moved} photo(s) from {$from} to {$to}.\n";
+
+    return 0;
+}
+
+/** Fails (exit 1) when a category or kind has no SEO wording, or two pages would share a URL. */
+function cmd_seo_check(Kernel $kernel): int
+{
+    $vocabulary = $kernel->container()->get('seo.vocabulary');
+    assert($vocabulary instanceof App\Modules\Seo\SeoVocabulary);
+
+    $problems = $vocabulary->problems();
+    foreach ($problems as $problem) {
+        fwrite(STDERR, "  {$problem}
+");
+    }
+    if ($problems !== []) {
+        return 1;
+    }
+    foreach ($vocabulary->all() as $type) {
+        echo '  ' . str_pad($type->code, 10) . '/' . $type->slug . '-' . $type->wordingSlug . "-in-{area}
+";
+    }
+    echo "SEO vocabulary OK.
+";
 
     return 0;
 }

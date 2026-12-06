@@ -111,6 +111,7 @@ app/
     Reports/              # Renter reports
     Leads/                # Call/WhatsApp taps, phone reveal
     Places/               # Mapped stages/anchors, works out location facts
+    Seo/                  # Areas, landing pages, sitemap, robots.txt (§15)
     FieldOps/             # Internal field team pages
     Moderation/           # Probation queue, content filter, duplicate checks
     Alerts/               # Phase 2
@@ -276,6 +277,7 @@ CREATE TABLE listing_statuses (
 | `report_reasons` | taken, viewing_fee, fake_photos, wrong_price, scam |
 | `storage_drivers` | s3, mysql, local |
 | `upload_statuses` | pending, uploaded, processing, ready, failed |
+| `area_levels` | county, town, estate |
 | `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
 
 In code, rows are referenced by `code` through constants (e.g. `ListingStatus::ACTIVE`). `LookupService` loads all lookup tables at most once per request and caches them in Redis (production, shared by all servers) or a JSON file (`LOOKUP_CACHE=file`, one server). Run `php bin/console lookups:clear` after editing a lookup table; `seed` does it automatically.
@@ -289,10 +291,12 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 | `login_codes` | phone_e164, code_hash, expires_at, attempts, ip_hash |
 | `sessions` | id, user_id, ip_hash, user_agent_hash, last_seen_at, expires_at |
 | `consents` | user_id, purpose, channel, given_at, withdrawn_at |
-| `buildings` | public_id, name, `location POINT SRID 4326` + SPATIAL INDEX, area, street, caretaker_user_id, water_source_id, water_days_per_week, has_gate, has_guard, has_cctv, has_parking |
+| `areas` | slug (unique, URL-safe CHECK), name (unique per parent), parent_id, area_level_id, centre_lat + centre_lng (plain decimals: few rows, no spatial index, and seeds stay engine-neutral), radius_m, guide (admin-written text), sort_order, is_active (§15) |
+| `buildings` | public_id, name, `location POINT SRID 4326` + SPATIAL INDEX, area_id (replaces free-text `area`), street, caretaker_user_id, water_source_id, water_days_per_week, has_gate, has_guard, has_cctv, has_parking |
 | `building_fibre_providers` | building_id, fibre_provider_id |
 | `building_place_distances` | building_id, place_type_id, place_id, distance_m |
 | `listings` | public_id, building_id, category_id, status_id, floor, rent, deposit_months, water_deposit, power_deposit, agent_fee, viewing_fee, power_type_id, has_three_phase, frontage_m, description, posted_by, last_verified_at, field_verified_at |
+| `seo_pages` | type_key (category or group), area_id, live_count, min_rent, max_rent, indexable, indexed_since, zero_since, refreshed_at; unique per type_key + area (§15) |
 | `listing_photos` | listing_id, storage_driver_id, storage_key, mime, bytes, width, height, phash, gps_lat, gps_lng, taken_at, sort_order |
 | `files` | key (PK), mime, bytes, `data LONGBLOB` (MySQL storage driver only) |
 | `upload_sessions` | public_id, user_id (or session_hash before sign-in, local only), incoming_key, storage_driver_id, status_id, expires_at; results: result_key, thumb_key, width, height, phash, gps_lat, gps_lng, taken_at, failed_reason, attached_at |
@@ -561,8 +565,12 @@ Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries ar
 ## 11. Routes
 
 ```
-GET  /                          Map
-GET  /l/{public_id}             Listing page (shareable, WhatsApp preview)
+GET  /                          Home: search, compact map, SEO sections (§15)
+GET  /map                       Full-screen map
+GET  /l/{public_id}/{slug}      Listing page (shareable, WhatsApp preview); a wrong or missing slug 301s
+GET  /{type}-for-rent-in-{area} · /{type}-to-let-in-{area}   SEO landing pages (§15)
+GET  /areas/{slug}              Area guide
+GET  /sitemap.xml · /robots.txt
 POST /l/{public_id}/report
 POST /l/{public_id}/reveal      Returns phone + logs lead (rate limited)
 GET  /api/listings?bbox=&kind=&category=&max_move_in=&direct=&free_viewing=
@@ -615,6 +623,8 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 | 4 | Hosting | **AWS `af-south-1` (Cape Town) for everything:** EC2 app servers (Nginx + PHP-FPM), RDS MariaDB, ElastiCache Redis, S3 + CloudFront, SES. **Cloudflare in front** for DNS, WAF, DDoS protection and Turnstile. | Closest AWS region to Nairobi; one region keeps app, database and files close together and simplifies IAM. Cloudflare adds the edge security layer. |
 | 5 | Dependency container | **Home-made, explicit container.** Services are registered as factories in `config/services.php`; no reflection-based autowiring. | No extra package, no runtime reflection (faster), and every dependency is visible in one file. |
 | 6 | Map tiles | **Leaflet + MapTiler** (OpenStreetMap data), set by `MAP_TILE_URL`. The public OpenStreetMap tile server is used **only in development**. | OpenStreetMap's public tile server does not allow production app traffic. MapTiler has a free tier and fixed pricing above it; switching provider is one config value. |
+| 7 | SEO pages | **One page per property type + area; search intent is copy, not URLs.** Each type has one fixed wording (houses "for rent", shops "to let"); the other wording 301s. "Affordable" is a price filter, "near me" is the map's location button. | Pages per synonym would be near-duplicates, which Google treats as doorway pages. |
+| 8 | Index gate | **A landing page is indexed only with 3 or more live listings**, and drops out after 14 days at zero. Sitemap and homepage links come from the same table. | Hundreds of empty template pages read as spam; only pages with real, available listings are worth ranking. |
 
 ### Launch checklist
 
@@ -626,3 +636,101 @@ Renters never pay. Money comes from landlords and agents once lead data shows Ko
 - [ ] Put the domain behind Cloudflare.
 - [ ] RDS parameter group: `log_bin_trust_function_creators = 1`, so the migrator can create the audit triggers (migration `0044`) with binary logging on.
 - [ ] Run `php bin/console queue:work` under systemd with `Restart=always` (one unit per worker).
+- [ ] Verify the domain in Google Search Console and Bing Webmaster Tools; submit `/sitemap.xml`.
+- [ ] Confirm staging serves `Disallow: /` and `X-Robots-Tag: noindex` before it is reachable from the internet.
+- [ ] Write the first area guides (Ruaka, Rosslyn, Two Rivers) by hand.
+- [ ] Cron: `php bin/console seo:refresh` hourly.
+
+---
+
+## 15. SEO (search-first pages)
+
+People search for a type of property in a place ("bedsitter Ruaka", "shop to let Rosslyn"). Each of those searches should land on a real page that shows real, verified, available listings. The map stays the main way to browse. The SEO pages exist so search engines can find the stock.
+
+### Three dimensions, one page
+
+| Dimension | Values | In the URL? |
+|---|---|---|
+| Type | Listing categories (bedsitter, single room, 1–3 bedroom, shop, stall, office…) plus groups (houses, apartments, shops) from `config/seo.php` | Yes |
+| Area | Rows in `areas` (Ruaka, Rosslyn, Two Rivers, estates under them) | Yes |
+| Intent | for rent / to let / affordable / near me / cheap | **No.** Only in copy. |
+
+Pages per intent would be near-duplicates, and Google treats those as doorway pages. So each type has one fixed wording: houses use "for rent", shops use "to let". The other wording 301s to the canonical URL. "Affordable" and "cheap" are a price filter on the same page, and "near me" is the map's location button (decision #7).
+
+### URLs
+
+| Page | URL | Example |
+|---|---|---|
+| Type in area | `/{type}-for-rent-in-{area}` (houses) · `/{type}-to-let-in-{area}` (shops) | `/bedsitters-for-rent-in-ruaka`, `/shops-to-let-in-rosslyn` |
+| Area guide | `/areas/{slug}` | `/areas/two-rivers` |
+| Listing | `/l/{public_id}/{slug}` | `/l/K7Q2M/2-bedroom-ruaka-near-ruaka-stage` |
+| Search, filters, map state | query strings, canonical to the base page, `noindex` with more than one filter | `/bedsitters-for-rent-in-ruaka?max=12000` |
+
+- Slugs are lowercase ASCII with hyphens and are generated from the vocabulary and `areas.slug`, never from user input.
+- An unknown type or area is a 404, not a soft empty page.
+- One route pattern with a constrained regex, resolved by `SeoPageResolver`. It is registered after every static route so it cannot shadow them.
+
+### Index gate (decision #8)
+
+`seo_pages` has one row per type + area pair. The `seo:refresh` cron (hourly) recounts live listings, and the rules come from that table:
+
+| State | Rule | Result |
+|---|---|---|
+| Indexable | `live_count >= 3` | `index, follow`; in the sitemap; may be linked from the homepage |
+| Thin | `live_count` 1–2 | Page works, `noindex, follow`; not in the sitemap |
+| Empty | `live_count = 0` | Shows nearby areas and a "tell me when" alert sign-up; `noindex, follow` |
+| Dropping | indexable and at zero for 14 days | Becomes `noindex` (`zero_since` tracks this), so a quiet week does not flap the page |
+
+Pages are never made for pairs that cannot exist (shops in an estate that has no commercial zone, for example).
+
+### What a landing page shows
+
+1. **H1** written for humans: "Bedsitters for rent in Ruaka".
+2. **One-line summary from data**: "14 verified bedsitters, KSh 8,000–13,500 a month, updated today."
+3. **Listing cards, rendered on the server** (the `listing-card` component) so crawlers see them without JavaScript. Ordered by verified-recent first, with pagination by `?page=` (canonical to itself, `noindex` after page 1).
+4. **Compact map** of the same results, loaded lazily.
+5. **Area facts** from `areas.guide` and Places: matatu stages, distance to Two Rivers / Limuru Road, water and power notes. Written by people (M17), never generated.
+6. **FAQ from real numbers**: average rent, cheapest, number of verified caretakers. It is not a block of keywords and it is hidden when there is no data.
+7. **Related links**: the same type in nearby areas and other types in the same area. Only indexable pages are linked.
+8. **Breadcrumbs**: Home › Kiambu › Ruaka › Bedsitters.
+
+No keyword stuffing: one H1, a natural title, and the intent words appear only where a person would use them.
+
+### Technical groundwork
+
+- **One `Seo` object per page** (title, description, canonical, robots, Open Graph, JSON-LD). Controllers set it and `base.twig` renders it in `<head>`. The defaults are safe: canonical = current path without the query, and `noindex` when unsure.
+- **JSON-LD**: `Organization` + `WebSite` on home; `BreadcrumbList` everywhere; `ItemList` on landing pages; on listings, `Residence`/`Apartment` or `Place` with `Offer` (price, KES, availability). Values are escaped with `json_encode(JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES)` so user text cannot break out of the script tag.
+- **robots.txt** is generated. In production it allows the public pages and disallows `/account`, `/admin`, `/api`, `/dev` and search query strings. On staging and any non-production `APP_ENV` it is `Disallow: /` and every response carries `X-Robots-Tag: noindex`.
+- **sitemap.xml** contains home, area guides, indexable landing pages and live listings. `lastmod` comes from the data. It is cached and rebuilt by `seo:refresh`; it becomes a sitemap index past 10,000 URLs.
+- **Taken or expired listings** stay up for 30 days with "No longer available", `noindex`, and links to similar listings, then return 410. Withdrawn or moderated listings return 410 at once.
+- **Speed**: landing pages are cached per type + area (invalidated when a listing in that pair changes), images are WebP with width/height set, there is no blocking JavaScript above the fold, and the map loads on interaction.
+- **Abuse**: landing routes and the sitemap use the `public.read` rate policy. Query strings are allow-listed (unknown parameters 301 to the clean URL) so crawlers and scrapers cannot create endless URL variants.
+
+### Homepage sections
+
+The homepage becomes a content page with a compact map; `/map` keeps the full-screen map.
+
+- H1: "Verified houses and shops for rent in Ruaka, Rosslyn and Two Rivers" (Ruaka is in Kiambu County, so pages say Kiambu, not Nairobi).
+- Search box: type + area + budget, posting to the landing URL.
+- Popular searches: the indexable `seo_pages` with the most live listings.
+- Latest verified listings, rendered on the server.
+- Browse by area: links to the area guides.
+- How verification works (trust, in short).
+- For landlords and caretakers: list a vacancy.
+
+Every link on the homepage comes from data, so empty pages are never linked.
+
+### Areas
+
+- An `areas` table replaces the free-text `buildings.area`, as a hierarchy: county → town → estate. Seeded with Kiambu › Ruaka (with its estates), Nairobi › Rosslyn, and Two Rivers.
+- The building form picks from a list, and the area's centre and radius check that the GPS pin agrees.
+- `config/seo.php` holds the vocabulary: per category, its URL slug, singular and plural names, wording (for rent / to let) and group.
+
+### Milestones
+
+| Step | Lands with | Content |
+|---|---|---|
+| S0 | before or with M10 | `areas` table, `buildings.area_id`, seeds, `config/seo.php` |
+| S1 | after M11 | Seo head object, breadcrumbs, slugged listing URLs + JSON-LD, robots.txt, staging noindex |
+| S2 | after S1 | Landing route + template, `seo_pages` + `seo:refresh`, index gate, sitemap, homepage sections |
+| S3 | after M17 | Area guide editor and landmark pages ("near Two Rivers Mall") |

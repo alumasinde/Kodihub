@@ -14,11 +14,11 @@ return static function (Router $r, Container $c): void {
     $r->post('/hooks/sms/inbound', 'controller.sms_webhook@inbound', ['rate:hooks']);
     $r->post('/hooks/sms/delivery', 'controller.sms_webhook@delivery', ['rate:hooks']);
 
-    // Photo uploads (design §7). Accounts (M9) adds the auth middleware to these routes.
-    $r->post('/uploads/sign', 'controller.uploads@sign', ['rate:upload']);
-    $r->post('/uploads/complete', 'controller.uploads@complete', ['rate:upload.step']);
-    $r->post('/uploads/{id:[0-9A-Za-z]{26}}/file', 'controller.uploads@file', ['rate:upload.step']);
-    $r->get('/uploads/{id:[0-9A-Za-z]{26}}', 'controller.uploads@show', ['rate:upload.step']);
+    // Photo uploads (design §7): signed-in users only.
+    $r->post('/uploads/sign', 'controller.uploads@sign', ['auth', 'rate:upload']);
+    $r->post('/uploads/complete', 'controller.uploads@complete', ['auth', 'rate:upload.step']);
+    $r->post('/uploads/{id:[0-9A-Za-z]{26}}/file', 'controller.uploads@file', ['auth', 'rate:upload.step']);
+    $r->get('/uploads/{id:[0-9A-Za-z]{26}}', 'controller.uploads@show', ['auth', 'rate:upload.step']);
 
     // Processed photos for the local and MySQL drivers.
     $r->get('/files/{key:.+}', 'controller.files@show');

@@ -14,18 +14,42 @@
 <body hx-boost="true">
     <header class="site-header">
         <a class="brand" href="/">
-            {% include 'components/icon.twig' with { name: 'map-pin' } only %}
-            {{ app.name }}
+            <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
+            <span class="brand__name">Kodi<b>Hub</b><span class="brand__tag">{{ app.tagline }}</span></span>
         </a>
         <nav>
-            {% block nav %}{% endblock %}
+            {% block nav %}
+            <a class="nav-link" href="/" {% if nav_active|default('') == 'home' %}aria-current="page"{% endif %}>
+                {%- include 'components/icon.twig' with { name: 'home' } only %} Home
+            </a>
+            <a class="nav-link" href="/properties" {% if nav_active|default('') == 'properties' %}aria-current="page"{% endif %}>
+                Properties {% include 'components/icon.twig' with { name: 'chevron-down' } only %}
+            </a>
+            <a class="nav-link" href="/map" {% if nav_active|default('') == 'map' %}aria-current="page"{% endif %}>Map</a>
+            <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
+            <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
+            {% endblock %}
         </nav>
+        <div class="header-actions">
+            <a class="wa" href="#" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>
+            <a class="signin" href="/login">Sign In</a>
+            <a class="btn btn--sm" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List Your Property</a>
+        </div>
     </header>
 
     {% block body %}{% endblock %}
 
+    {% block footer %}
+    <div class="footer-strip">
+        <span>{% include 'components/icon.twig' with { name: 'circle-check' } only %} Only recently confirmed vacancies appear on {{ app.name }}.</span>
+        <span>{% include 'components/icon.twig' with { name: 'shield' } only %} Trusted by thousands of Kenyans</span>
+        <span><span class="stars" aria-hidden="true">★★★★★</span> 4.8/5 (2,500+ reviews)</span>
+    </div>
+    {% endblock %}
+
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
     <script type="module" src="/assets/js/ui.js"></script>
+    {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -26,7 +26,5 @@ return [
         'thumb_side' => 320,
         'webp_quality' => 80,
         'unattached_days' => 2,  // uploads:prune removes processed photos never added to a listing
-        // Until Accounts (M9): let a browser session upload without signing in. Never in production.
-        'allow_anonymous' => Env::bool('UPLOADS_ALLOW_ANONYMOUS', false),
     ],
 ];
