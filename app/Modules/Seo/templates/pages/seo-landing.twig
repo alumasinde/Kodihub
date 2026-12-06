@@ -2,6 +2,11 @@
 
 {% set nav_active = 'properties' %}
 
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
+
 {% block body %}
 <main class="page">
     {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}

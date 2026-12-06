@@ -20,7 +20,12 @@
 
 {% block body %}
 <main class="page page--listing">
-    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+    <div class="page-nav">
+        <button class="btn btn--ghost btn--sm page-nav__back" type="button" data-back="/map">
+            {% include 'components/icon.twig' with { name: 'arrow-left' } only %} Back
+        </button>
+        {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+    </div>
 
     <div class="listing-head">
         <div class="listing-head__main">

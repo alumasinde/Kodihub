@@ -258,6 +258,19 @@ final class ListingRepository
             ->execute(['at' => Time::toDb($at), 'id' => $listingId]);
     }
 
+    /** Consent YES arrived: a field-onboarded listing goes live with the Field verified badge. */
+    public function activateFieldVerified(int $listingId, DateTimeImmutable $at): void
+    {
+        $this->db()->prepare(
+            'UPDATE listings SET status_id = :status, last_verified_at = :verified, field_verified_at = :field WHERE id = :id'
+        )->execute([
+            'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, 'active'),
+            'verified' => Time::toDb($at),
+            'field' => Time::toDb($at),
+            'id' => $listingId,
+        ]);
+    }
+
     public function setStatus(int $listingId, string $statusCode, int $actorId, DateTimeImmutable $now): void
     {
         $this->db()->prepare(

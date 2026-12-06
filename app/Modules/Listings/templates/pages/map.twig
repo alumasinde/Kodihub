@@ -4,11 +4,23 @@
 
 {% set nav_active = 'map' %}
 
+{# Warm the Leaflet fetch early; boot.js still injects it lazily, but the
+   preload means it is already in the cache when the dynamic tag lands. #}
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
+
 {% block body %}
 <div class="map-layout">
     <div id="map" class="map-layout__map" data-center="{{ map_center }}" data-tile="{{ tile_url }}"></div>
+    {# Both buttons stay hidden until map.js adopts them into Leaflet's control
+       corners — no dead controls when scripts cannot run. #}
+    <button class="map-back" type="button" data-back="/" hidden aria-label="Back">
+        {% include 'components/icon.twig' with { name: 'arrow-left' } only %}
+    </button>
     <button id="locate-me" class="btn btn--sm map-layout__locate" type="button" hidden>
-        {% include 'components/icon.twig' with { name: 'map-pin' } only %} Near me
+        {% include 'components/icon.twig' with { name: 'locate-fixed' } only %} Near me
     </button>
 
     <div class="sheet" data-state="half">

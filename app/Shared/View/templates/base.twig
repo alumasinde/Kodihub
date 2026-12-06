@@ -33,6 +33,7 @@
     {% block head %}{% endblock %}
 </head>
 <body hx-boost="true">
+    {% set viewer = viewer() %}
     <header class="site-header">
         <a class="brand" href="/">
             <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
@@ -57,13 +58,21 @@
                 </div>
             </div>
             <a class="nav-link" href="/map" {% if nav_active|default('') == 'map' %}aria-current="page"{% endif %}>Map</a>
+            {% if viewer and viewer.hasPermission('building.manage') %}
+                <a class="nav-link" href="/field" {% if nav_active|default('') == 'field' %}aria-current="page"{% endif %}>Field</a>
+            {% endif %}
             <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
             <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
             {% endblock %}
         </nav>
         <div class="header-actions">
             {% if app.whatsapp %}<a class="wa" href="https://wa.me/{{ app.whatsapp }}" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>{% endif %}
-            <a class="signin" href="/login">Sign In</a>
+            {% if viewer %}
+                <a class="signin" href="/my/listings">{% include 'components/icon.twig' with { name: 'user' } only %} {{ viewer.firstName }}</a>
+                <form method="post" action="/logout" class="signout">{{ csrf_field() }}<button class="signin" type="submit">Sign out</button></form>
+            {% else %}
+                <a class="signin" href="/login">Sign In</a>
+            {% endif %}
             <a class="btn btn--sm" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List Your Property</a>
         </div>
     </header>

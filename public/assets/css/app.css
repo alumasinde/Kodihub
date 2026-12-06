@@ -198,6 +198,10 @@ button { cursor: pointer; }
     text-decoration: none;
 }
 .header-actions .signin:hover { color: var(--brand); }
+.header-actions .signout { display: inline; margin: 0; }
+.header-actions .signout .signin {
+    border: 0; background: none; padding: 0; cursor: pointer; font-family: inherit;
+}
 
 /* Hide secondary nav links on small screens; keep brand + CTA. */
 @media (max-width: 52rem) {
@@ -873,6 +877,8 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 
 .pin-map { position: relative; height: 20rem; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .pin-map__map { position: absolute; inset: 0; }
+.pin-map__gps { position: absolute; z-index: 500; top: var(--space-2); right: var(--space-2); box-shadow: var(--shadow-lg); }
+.pin-map__gps.is-busy .icon { animation: kodi-spin 0.9s linear infinite; }
 .pin-map__hint {
     position: absolute;
     top: var(--space-2);
@@ -1170,7 +1176,54 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 .list-note { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3);
     border-radius: var(--radius); background: var(--accent-soft, #fff4e5); font-size: 0.8125rem; }
 .map-layout { position: relative; }
-.map-layout__locate { position: absolute; z-index: 500; top: var(--space-3); right: var(--space-3); box-shadow: var(--shadow); }
+/* Adopted into Leaflet's top-right control corner by map.js (under the zoom
+   control); Leaflet supplies the positioning, we just style the button. */
+.map-layout__locate { margin: 0; box-shadow: var(--shadow-lg); }
+.map-layout__locate.is-busy .icon { animation: kodi-spin 0.9s linear infinite; }
+@keyframes kodi-spin { to { transform: rotate(360deg); } }
+
+/* Round back button, adopted into Leaflet's top-left corner. */
+.map-back { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0;
+    border: 0; border-radius: 50%; background: var(--bg); color: var(--ink);
+    box-shadow: var(--shadow-lg); cursor: pointer; }
+.map-back .icon { width: 1.25rem; height: 1.25rem; }
+.map-back:hover { color: var(--brand); }
+
+/* Leaflet zoom control, restyled to match the theme. leaflet.css is injected
+   after app.css, so these rules carry the .leaflet-bar prefix to win. */
+.leaflet-bar.leaflet-control-zoom { border: 0; border-radius: var(--radius-lg);
+    overflow: hidden; box-shadow: var(--shadow-lg); }
+.leaflet-bar.leaflet-control-zoom a { width: 2.5rem; height: 2.5rem; line-height: 2.5rem;
+    background: var(--bg); color: var(--ink); border-bottom-color: var(--line);
+    font-size: 1.125rem; font-weight: 600; }
+.leaflet-bar.leaflet-control-zoom a:hover { background: var(--bg-soft); color: var(--brand); }
+.leaflet-bar.leaflet-control-zoom a.leaflet-disabled { color: var(--line); background: var(--bg); }
+
+/* Count badges standing in for overlapping pins. */
+.map-cluster { display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
+    border-radius: 50%; background: var(--accent); color: #fff;
+    font-weight: 700; font-size: 0.8125rem; border: 2px solid #fff;
+    box-shadow: var(--shadow-lg); transition: transform 120ms; }
+.map-cluster--md { width: 2.75rem; height: 2.75rem; font-size: 0.875rem; }
+.map-cluster--lg { width: 3.25rem; height: 3.25rem; font-size: 0.9375rem; background: var(--brand); }
+.map-cluster:hover { transform: scale(1.08); }
+
+/* "You are here" dot from Near me. */
+.map-you { display: block; width: 1rem; height: 1rem; border-radius: 50%;
+    background: #2563eb; border: 2.5px solid #fff;
+    box-shadow: 0 0 0 0 rgb(37 99 235 / 0.45); animation: kodi-pulse 2s ease-out infinite; }
+@keyframes kodi-pulse { 70% { box-shadow: 0 0 0 0.75rem rgb(37 99 235 / 0); } 100% { box-shadow: 0 0 0 0 rgb(37 99 235 / 0); } }
+
+/* Live map placeholder until Leaflet draws (mini maps have their own). */
+.map-layout__map { position: relative; }
+.map-layout__map:not(.is-ready)::after {
+    content: "Loading map…"; position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 0.875rem; z-index: 401;
+}
+
+/* Back button + breadcrumbs row on detail pages. */
+.page-nav { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.page-nav__back { flex: none; padding-left: var(--space-2); }
 
 /* Listing rows inside narrow columns (map list, home split): wrap specs, keep titles to two lines. */
 .listing-row__specs { flex-wrap: wrap; row-gap: var(--space-1); column-gap: var(--space-3); }

@@ -398,4 +398,14 @@ final class SeoController
     {
         return Response::redirect('/my/listings/new');
     }
+
+    /**
+     * GET /properties — legacy nav link, now lives under /map.
+     *
+     * @param array<string, string> $vars
+     */
+    public function properties(Request $request, array $vars): Response
+    {
+        return Response::redirect('/map');
+    }
 }

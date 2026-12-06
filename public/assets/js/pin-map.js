@@ -4,6 +4,7 @@
 // .pin-map__map and .pin-map__readout; the enclosing form carries [name=lat]/[name=lng].
 import { parseCenter, tileLayer } from './pins.js';
 import { scan } from './dom.js';
+import { toast } from './ui.js';
 
 export function initPinMaps(root = document) {
     for (const wrap of scan(root, '.pin-map')) {
@@ -75,6 +76,33 @@ function wire(wrap) {
 
     if (hasPin) setPin({ lat: Number(latInput.value), lng: Number(lngInput.value) });
     map.on('click', (e) => setPin(e.latlng));
+
+    // "Use my GPS" — GPS-stamped pin for field onboarding.
+    const gps = wrap.querySelector('.js-pin-gps');
+    gps?.addEventListener('click', () => {
+        if (!('geolocation' in navigator)) {
+            toast('Location needs a secure connection, open the site over https.', 'err');
+            return;
+        }
+        gps.disabled = true;
+        gps.classList.add('is-busy');
+        const done = () => { gps.disabled = false; gps.classList.remove('is-busy'); };
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const ll = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                setPin(ll);
+                map.setView(ll, 18);
+                done();
+            },
+            (err) => {
+                toast(err.code === 1
+                    ? 'Location is blocked, allow it for this site in the browser, then try again.'
+                    : 'Could not pin your location, step outside or try again.', 'err', 5000);
+                done();
+            },
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+        );
+    });
 
     requestAnimationFrame(() => map.invalidateSize());
 }

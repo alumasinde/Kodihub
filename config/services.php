@@ -27,11 +27,16 @@ use App\Modules\Accounts\Http\LoginController;
 use App\Modules\Accounts\LoginCodeRepository;
 use App\Modules\Accounts\Middleware\AuthMiddleware;
 use App\Modules\Accounts\Middleware\PermissionMiddleware;
+use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
 use App\Modules\Buildings\BuildingRepository;
 use App\Modules\Buildings\BuildingService;
 use App\Modules\Buildings\Http\BuildingsController;
 use App\Modules\Buildings\Jobs\ComputePlaceDistancesJob;
+use App\Modules\FieldOps\FieldInboundRouter;
+use App\Modules\FieldOps\Http\FieldOpsController;
+use App\Modules\FieldOps\OnboardingRepository;
+use App\Modules\FieldOps\OnboardingService;
 use App\Modules\Listings\Http\ListingsController;
 use App\Modules\Listings\Http\MyListingsController;
 use App\Modules\Listings\ListingRepository;
@@ -131,6 +136,31 @@ return [
 
             return '<input type="hidden" name="_token" value="' . htmlspecialchars($token, ENT_QUOTES) . '">';
         }, ['is_safe' => ['html']]));
+
+        // viewer(): the signed-in user for nav chrome — null for guests. Lazily
+        // resolved so public pages without a session cost nothing.
+        $twig->addFunction(new TwigFunction('viewer', static function () use ($c): ?User {
+            $request = $c->has('request') ? $c->get('request') : null;
+            if (!$request instanceof Request) {
+                return null;
+            }
+            $resolved = $request->attribute('user');
+            if ($resolved instanceof User) {
+                return $resolved; // an 'auth' route already ran the full check
+            }
+            $session = $request->attribute('session');
+            $userId = $session instanceof Session ? $session->get('user_id') : null;
+            if (!is_scalar($userId)) {
+                return null;
+            }
+            $row = $c->get('accounts.sessions')->find($session->id());
+            if (!is_array($row) || (int) $row['user_id'] !== (int) $userId) {
+                return null; // signed out on another device
+            }
+            $user = $c->get('accounts.users')->find((int) $userId);
+
+            return $user !== null && !$user->isSuspended() ? $user : null;
+        }));
 
         // <script type="application/json">{{ data|json_script }}</script>: safe, parseable JSON.
         $twig->addFilter(new TwigFilter('json_script', [JsonScript::class, 'encode'], ['is_safe' => ['html']]));
@@ -408,7 +438,10 @@ return [
     },
 
     // Modules that answer replies (Renewals in M13) add their router here.
-    'notifications.routers' => static fn (): array => [],
+    // Modules that claim inbound replies: FieldOps answers consent YES/NO (M12).
+    'notifications.routers' => static function (Container $c): array {
+        return [$c->get('fieldops.inbound_router')];
+    },
 
     'job.notification.send' => static function (Container $c): SendNotificationJob {
         $clock = $c->get('clock');
@@ -825,6 +858,66 @@ return [
             $c->get('lookups'),
             $c->get('hasher'),
             $c->get('clock'),
+        );
+    },
+
+    // ---- FieldOps (design §10 flow A) ---------------------------------------------------------
+
+    'fieldops.onboardings' => static function (Container $c): OnboardingRepository {
+        return new OnboardingRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'fieldops.service' => static function (Container $c): OnboardingService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new OnboardingService(
+            $c->get('accounts.users'),
+            $c->get('buildings.repository'),
+            $c->get('listings.repository'),
+            $c->get('listings.service'),
+            $c->get('fieldops.onboardings'),
+            $c->get('lookups'),
+            $c->get('notifications'),
+            $c->get('public_id'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    'fieldops.inbound_router' => static function (Container $c): FieldInboundRouter {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $db = $c->get('db');
+        assert($db instanceof PDO);
+
+        return new FieldInboundRouter(
+            $c->get('fieldops.onboardings'),
+            $c->get('listings.repository'),
+            $c->get('lookups'),
+            $c->get('audit'),
+            $clock,
+            $db,
+        );
+    },
+
+    'controller.fieldops' => static function (Container $c): FieldOpsController {
+        $config = $c->get('config');
+
+        return new FieldOpsController(
+            $c->get('view'),
+            $c->get('fieldops.service'),
+            $c->get('fieldops.onboardings'),
+            $c->get('lookups'),
+            $c->get('seo.areas'),
+            $c->get('hasher'),
+            $config->string('app.map.center', '-1.2085,36.7880'),
+            $config->string('app.map.tile_url'),
         );
     },
 

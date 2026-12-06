@@ -66,7 +66,7 @@ final class ListingService
 
     /** Ready uploads from photos[] — must belong to the actor and be unattached. */
     /** @param list<string> $photoIds */
-    private function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now): void
+    public function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now): void
     {
         $sort = 0;
         foreach ($photoIds as $publicId) {

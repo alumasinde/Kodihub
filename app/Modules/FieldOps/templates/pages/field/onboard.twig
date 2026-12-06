@@ -1,0 +1,161 @@
+{% extends 'base.twig' %}
+
+{% block title %}New onboarding · {{ app.name }}{% endblock %}
+
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
+
+{% block body %}
+<main class="page u-page-md">
+    <div class="page-nav">
+        <a class="btn btn--ghost btn--sm page-nav__back" href="/field">
+            {% include 'components/icon.twig' with { name: 'arrow-left' } only %} Back
+        </a>
+    </div>
+    <h1>New onboarding</h1>
+    <p class="muted">Pin the building where you stand, add the caretaker's details and the vacant unit. We SMS them for consent; their YES puts the listing live with a Field verified badge.</p>
+
+    <form method="post" action="/field/onboard">
+        {{ csrf_field() }}
+
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">The building</h2>
+
+            <div class="field">
+                <label for="f-name">Building name</label>
+                <input id="f-name" name="name" required maxlength="120" placeholder="e.g. Ruaka Heights">
+            </div>
+
+            <div class="field">
+                <label>Location <span class="muted">· stand at the entrance and tap Use my GPS</span></label>
+                <div class="pin-map" data-center="{{ map_center }}" data-tile="{{ tile_url }}">
+                    <div class="pin-map__map"></div>
+                    <button class="btn btn--sm pin-map__gps js-pin-gps" type="button">
+                        {% include 'components/icon.twig' with { name: 'locate-fixed' } only %} Use my GPS
+                    </button>
+                    <span class="pin-map__hint">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Click or drag the pin</span>
+                </div>
+                <input type="hidden" id="f-lat" name="lat">
+                <input type="hidden" id="f-lng" name="lng">
+                <p class="muted u-mt-2" id="pin-readout">No pin yet</p>
+            </div>
+
+            <div class="field">
+                <label for="f-area">Area</label>
+                <input id="f-area-filter" data-area-filter="#f-area" type="search" placeholder="Type to filter, e.g. Kamakis or Kitusuru" autocomplete="off" hidden>
+                <select id="f-area" name="area" required>
+                    <option value="">Choose the estate or area</option>
+                    {% for g in area_groups %}
+                        <optgroup label="{{ g.label }}">
+                            {% for o in g.options %}
+                                <option value="{{ o.slug }}" data-search="{{ o.search }}">{{ o.label }}</option>
+                            {% endfor %}
+                        </optgroup>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="f-street">Street <span class="muted">(optional)</span></label>
+                <input id="f-street" name="street" maxlength="120" placeholder="e.g. Limuru Rd">
+            </div>
+
+            <div class="field">
+                <label>Security & parking</label>
+                <div class="check-row">
+                    {% for f in [
+                        { name: 'has_gate', label: 'Gate' },
+                        { name: 'has_guard', label: 'Guard' },
+                        { name: 'has_cctv', label: 'CCTV' },
+                        { name: 'has_parking', label: 'Parking' },
+                    ] %}
+                        <label><input type="checkbox" name="{{ f.name }}" value="1"> {{ f.label }}</label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Fibre providers</label>
+                <div class="check-row">
+                    {% for p in lookups('fibre_providers') %}
+                        <label><input type="checkbox" name="fibre[]" value="{{ p.code }}"> {{ p.label }}</label>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">The caretaker</h2>
+            <p class="muted">They get an SMS asking them to confirm. Their reply puts the listing live.</p>
+            <div class="u-row">
+                <div class="field u-grow">
+                    <label for="f-first">First name</label>
+                    <input id="f-first" name="first_name" required maxlength="60" autocomplete="off">
+                </div>
+                <div class="field u-grow">
+                    <label for="f-last">Last name <span class="muted">(optional)</span></label>
+                    <input id="f-last" name="last_name" maxlength="60" autocomplete="off">
+                </div>
+            </div>
+            <div class="field">
+                <label for="f-phone">Phone <span class="muted">· the SMS goes here</span></label>
+                <input id="f-phone" name="phone" type="tel" inputmode="tel" required maxlength="20" placeholder="e.g. 0712 345 678">
+            </div>
+        </section>
+
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">The vacant unit</h2>
+
+            <div class="u-row">
+                <div class="field u-grow">
+                    <label for="f-category">Type</label>
+                    <select id="f-category" name="category" required>
+                        <option value="">Choose</option>
+                        {% for c in categories %}
+                            <option value="{{ c.code }}">{{ c.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="f-floor">Floor <span class="muted">(optional)</span></label>
+                    <input id="f-floor" name="floor" maxlength="20" placeholder="e.g. 2nd">
+                </div>
+            </div>
+
+            <div class="u-row">
+                <div class="field u-grow">
+                    <label for="f-rent">Monthly rent (KSh)</label>
+                    <input id="f-rent" name="rent" type="number" inputmode="numeric" min="1000" step="100" required>
+                </div>
+                <div class="field">
+                    <label for="f-dep">Deposit months</label>
+                    <input id="f-dep" name="deposit_months" type="number" inputmode="numeric" min="0" max="6" value="1" required>
+                </div>
+            </div>
+
+            <div class="field">
+                <label for="f-desc">Description <span class="muted">· no phone numbers or links</span></label>
+                <textarea id="f-desc" name="description" rows="3" maxlength="2000"></textarea>
+            </div>
+
+            <div class="field">
+                <label>Photos <span class="muted">· taken on site, GPS-stamped</span></label>
+                <div id="photo-widget" data-csrf="{{ csrf_token() }}">
+                    <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
+                    <button class="btn btn--ghost" type="button" id="photo-add">
+                        {% include 'components/icon.twig' with { name: 'image-plus' } only %} Add photos
+                    </button>
+                    <div class="photo-list" id="photo-list"></div>
+                </div>
+            </div>
+        </section>
+
+        <div class="u-row u-mt-4">
+            <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Onboard and send consent SMS</button>
+            <a class="btn btn--ghost" href="/field">Cancel</a>
+        </div>
+    </form>
+</main>
+{% endblock %}

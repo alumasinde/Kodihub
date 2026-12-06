@@ -1,7 +1,7 @@
 // mini-map.js — the small, non-scrolling maps on the home and area pages.
 // <div class="js-mini-map" data-center="lat,lng" data-tile="https://…" data-pins="pins-data">
 // initMiniMaps is called by boot.js on every htmx:load; it no-ops on initialized maps.
-import { addPins, parseCenter, readPins, tileLayer } from './pins.js';
+import { drawClustered, parseCenter, readPins, tileLayer } from './pins.js';
 import { scan } from './dom.js';
 
 export function initMiniMaps(root = document) {
@@ -13,9 +13,11 @@ function init(el) {
     el.dataset.boot = 'mini-map';
 
     const pins = readPins(el.dataset.pins || 'pins-data');
-    const map = L.map(el, { scrollWheelZoom: false, tap: false }).setView(parseCenter(el.dataset.center), 13);
+    const map = L.map(el, { scrollWheelZoom: false, tap: false, preferCanvas: true }).setView(parseCenter(el.dataset.center), 13);
     tileLayer(el.dataset.tile).addTo(map);
-    addPins(map, pins);
+    const layer = L.layerGroup().addTo(map);
+    drawClustered(map, layer, pins);
+    map.on('zoomend', () => drawClustered(map, layer, pins));
 
     if (pins.length > 1) {
         map.fitBounds(pins.map((p) => [p.lat, p.lng]), { padding: [28, 28], maxZoom: 15 });

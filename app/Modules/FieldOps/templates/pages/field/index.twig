@@ -1,0 +1,55 @@
+{% extends 'base.twig' %}
+
+{% block title %}Field onboarding · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Field onboarding</h1>
+            <p class="muted">Buildings you pinned and the caretakers you signed up.</p>
+        </div>
+        <a class="btn" href="/field/onboard">{% include 'components/icon.twig' with { name: 'plus' } only %} New onboarding</a>
+    </div>
+
+    {% if sent %}
+        {% include 'components/toast.twig' with {
+            tone: sms_ok ? 'ok' : 'warn',
+            message: sms_ok
+                ? 'Onboarding saved, the consent SMS is on its way. The listing goes live when they reply YES.'
+                : 'Onboarding saved, but the consent SMS could not be queued — check the number and resend.'
+        } only %}
+    {% endif %}
+
+    {% if onboardings is empty %}
+        <div class="empty-state">
+            {% include 'components/icon.twig' with { name: 'map-pin' } only %}
+            <p>Nothing onboarded yet. Pin a building, add the caretaker and we SMS them for consent.</p>
+            <a class="btn" href="/field/onboard">Start onboarding</a>
+        </div>
+    {% else %}
+        <div class="u-stack">
+            {% for o in onboardings %}
+                <div class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <b>{{ o.buildingName }}</b>
+                            <div class="muted">{{ o.caretakerName }} · {{ o.phoneE164 }}</div>
+                        </div>
+                        {% if o.status == 'consented' %}
+                            {% include 'components/badge.twig' with { label: 'Consented', tone: 'verified', icon: 'circle-check' } only %}
+                        {% elseif o.status == 'declined' %}
+                            {% include 'components/badge.twig' with { label: 'Declined', tone: 'warn', icon: 'x' } only %}
+                        {% else %}
+                            {% include 'components/badge.twig' with { label: 'Awaiting YES', tone: 'warn', icon: 'clock' } only %}
+                        {% endif %}
+                        {% if o.listingPublicId %}
+                            <a class="btn btn--ghost btn--sm" href="/l/{{ o.listingPublicId }}">View listing</a>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

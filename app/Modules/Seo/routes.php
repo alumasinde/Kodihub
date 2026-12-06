@@ -10,6 +10,7 @@ return static function (Router $r, Container $c): void {
     $r->get('/about', 'controller.seo@about', ['rate:public.read']);
     $r->get('/contact', 'controller.seo@contact', ['rate:public.read']);
     $r->get('/list-your-property', 'controller.seo@listYourProperty', ['rate:public.read']);
+    $r->get('/properties', 'controller.seo@properties', ['rate:public.read']);
 
     // SEO pages (design §15). The catch-all MUST stay last in this file: FastRoute
     // serves static routes first, but keeping it last makes the intent obvious.

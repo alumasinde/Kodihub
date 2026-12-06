@@ -2,8 +2,9 @@
 // The list panel refetches via htmx (`refreshListings` event); each response carries its
 // pins as <script type="application/json" id="pins-update">, read after the swap.
 // initLiveMap is called by boot.js on every htmx:load; it no-ops on initialized maps.
-import { addPins, parseCenter, readPins, tileLayer } from './pins.js';
+import { drawClustered, parseCenter, readPins, tileLayer } from './pins.js';
 import { scan } from './dom.js';
+import { goBack, toast } from './ui.js';
 
 export function initLiveMap(root = document) {
     for (const mapEl of scan(root, '#map')) {
@@ -13,21 +14,42 @@ export function initLiveMap(root = document) {
     }
 }
 
+/** Moves a template button into a Leaflet control corner (stacks with zoom). */
+function adoptControl(map, el, position) {
+    if (!el) return null;
+    const ctl = L.control({ position });
+    ctl.onAdd = () => el;
+    ctl.addTo(map);
+    el.hidden = false;
+    return el;
+}
+
 function start(mapEl) {
     // Everything the map interacts with lives in the same .map-layout.
     const layout = mapEl.closest('.map-layout') ?? document;
     const list = layout.querySelector('#listing-list');
 
-    const map = L.map(mapEl, { zoomControl: true }).setView(parseCenter(mapEl.dataset.center), 14);
+    const map = L.map(mapEl, { zoomControl: false, preferCanvas: true })
+        .setView(parseCenter(mapEl.dataset.center), 14);
+    L.control.zoom({ position: 'topright' }).addTo(map);
     tileLayer(mapEl.dataset.tile).addTo(map);
 
-    let markers = new Map(); // publicId -> L.marker
+    // Back top-left; zoom then "Near me" stack top-right. Leaflet stops
+    // propagation inside control containers, so these need direct listeners.
+    const back = adoptControl(map, layout.querySelector('.map-back'), 'topleft');
+    back?.addEventListener('click', () => goBack(back.dataset.back || '/'));
+    const locate = adoptControl(map, layout.querySelector('#locate-me'), 'topright');
+
+    let markers = new Map(); // publicId -> L.marker (un-clustered pins only)
     const layer = L.layerGroup().addTo(map);
-    const drawPins = (pins) => {
-        layer.clearLayers();
-        markers = addPins(layer, pins);
+    let pins = readPins('pins-data');
+    const drawPins = (next) => {
+        if (next) pins = next;
+        markers = drawClustered(map, layer, pins);
     };
-    drawPins(readPins('pins-data'));
+    drawPins();
+    // The cluster cell size is zoom-relative — regroup when it changes.
+    map.on('zoomend', () => drawPins());
 
     // After each list swap, redraw from the fresh pins block.
     list?.addEventListener('htmx:afterSwap', () => drawPins(readPins('pins-update')));
@@ -51,20 +73,48 @@ function start(mapEl) {
         timer = setTimeout(() => document.body.dispatchEvent(new Event('refreshListings')), 300);
     });
 
-    // "Near me": centre on the user's position; nothing leaves the browser except the bbox.
-    const locate = layout.querySelector('#locate-me');
-    if (locate && 'geolocation' in navigator) {
-        locate.hidden = false;
-        locate.addEventListener('click', () => {
-            locate.disabled = true;
-            navigator.geolocation.getCurrentPosition(
-                (pos) => { map.setView([pos.coords.latitude, pos.coords.longitude], 15); locate.disabled = false; },
-                () => { locate.disabled = false; },
-                { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 },
-            );
-        });
-    }
+    if (locate) wireLocate(map, locate);
 
     window.__KODIMAP__ = { map };
+    mapEl.classList.add('is-ready');
     requestAnimationFrame(() => map.invalidateSize());
+}
+
+// "Near me": centre on the user's position and mark it; nothing leaves the
+// browser except the bbox on the next list refresh. The button stays visible
+// even without geolocation so the failure is a clear toast, not a dead control.
+function wireLocate(map, locate) {
+    const you = L.layerGroup().addTo(map);
+    const done = () => { locate.disabled = false; locate.classList.remove('is-busy'); };
+
+    locate.addEventListener('click', () => {
+        if (!('geolocation' in navigator)) {
+            toast('Location needs a secure connection, open the site over https.', 'err');
+            return;
+        }
+        locate.disabled = true;
+        locate.classList.add('is-busy');
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const ll = [pos.coords.latitude, pos.coords.longitude];
+                you.clearLayers();
+                L.marker(ll, {
+                    icon: L.divIcon({ className: '', html: '<span class="map-you"></span>', iconSize: [16, 16], iconAnchor: [8, 8] }),
+                    interactive: false,
+                }).addTo(you);
+                if (pos.coords.accuracy > 0 && pos.coords.accuracy < 2000) {
+                    L.circle(ll, { radius: pos.coords.accuracy, weight: 1, opacity: 0.5, fillOpacity: 0.08, color: '#2563eb' }).addTo(you);
+                }
+                map.setView(ll, 15);
+                done();
+            },
+            (err) => {
+                toast(err.code === 1
+                    ? 'Location is blocked, allow it for this site in the browser, then try again.'
+                    : 'Could not pin your location, step outside or try again.', 'err', 5000);
+                done();
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+        );
+    });
 }

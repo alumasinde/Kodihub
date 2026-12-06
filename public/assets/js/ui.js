@@ -69,6 +69,20 @@ export function initSheets(root = document) {
     for (const el of scan(root, '.sheet')) initSheet(el);
 }
 
+/** history.back() when there is somewhere to go, else the fallback URL
+ * (direct landings must not strand the user). */
+export function goBack(fallback = '/') {
+    if (window.history.length > 1) history.back();
+    else window.location.assign(fallback);
+}
+
+document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-back]');
+    if (!btn) return;
+    e.preventDefault();
+    goBack(btn.dataset.back || '/');
+});
+
 /** Modal helper: <dialog class="modal"> opened by [data-modal-open="#id"]. */
 document.addEventListener('click', (e) => {
     const opener = e.target.closest('[data-modal-open]');

@@ -4,6 +4,11 @@
 
 {% set nav_active = 'home' %}
 
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
+
 {% block body %}
 <section class="hero">
     <img class="hero__img" src="/assets/img/hero.webp" alt="Nairobi skyline" fetchpriority="high">

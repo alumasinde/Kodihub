@@ -83,14 +83,67 @@ export function popupFor(p) {
     return box;
 }
 
-/** Adds markers for pins to a map and returns them keyed by listing id. */
-export function addPins(map, pins) {
-    const markers = new Map();
+const CLUSTER_CELL = 56; // px of screen space a badge covers at the current zoom
+
+/**
+ * Groups pins into a world-pixel grid at the map's current zoom. World-pixel
+ * cells are stable across pans at the same zoom, so re-clustering is only
+ * needed on zoomend or fresh data — not on every moveend.
+ */
+export function clusterCells(map, pins, cell = CLUSTER_CELL) {
+    const z = map.getZoom();
+    const grid = new Map();
     for (const p of pins) {
-        const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.kind), title: String(p.title ?? '') })
-            .bindPopup(() => popupFor(p))
-            .addTo(map);
-        markers.set(String(p.id), m);
+        const pt = map.project([p.lat, p.lng], z);
+        const key = `${Math.floor(pt.x / cell)}:${Math.floor(pt.y / cell)}`;
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(p); else grid.set(key, [p]);
+    }
+    return [...grid.values()];
+}
+
+function clusterIcon(count) {
+    const tier = count >= 50 ? 'lg' : count >= 10 ? 'md' : 'sm';
+    return L.divIcon({
+        className: '',
+        html: `<span class="map-cluster map-cluster--${tier}">${count}</span>`,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
+    });
+}
+
+/**
+ * Draws pins into a layer, grouping overlapping ones into count badges — a
+ * dense area renders ~20 markers instead of 500+. Rebuilds the whole layer, so
+ * call it on zoomend and whenever the pin data changes. Returns a map of
+ * listing id -> marker for pins drawn singly (used for card-hover highlight).
+ */
+export function drawClustered(map, layer, pins) {
+    layer.clearLayers();
+    const markers = new Map();
+    for (const cell of clusterCells(map, pins)) {
+        if (cell.length === 1) {
+            const p = cell[0];
+            const m = L.marker([p.lat, p.lng], { icon: pinIcon(p.kind), title: String(p.title ?? '') })
+                .bindPopup(() => popupFor(p))
+                .addTo(layer);
+            markers.set(String(p.id), m);
+            continue;
+        }
+        const n = cell.length;
+        const lat = cell.reduce((s, p) => s + p.lat, 0) / n;
+        const lng = cell.reduce((s, p) => s + p.lng, 0) / n;
+        const cm = L.marker([lat, lng], { icon: clusterIcon(n), title: `${n} listings, zoom in` });
+        cm.on('click', () => {
+            const b = L.latLngBounds(cell.map((p) => [p.lat, p.lng]));
+            // Identical spots never split — just zoom a couple of levels.
+            if (b.getNorthEast().distanceTo(b.getSouthWest()) < 20) {
+                map.setView(b.getCenter(), Math.min(map.getZoom() + 2, 18));
+            } else {
+                map.fitBounds(b.pad(0.25), { maxZoom: 16 });
+            }
+        });
+        cm.addTo(layer);
     }
     return markers;
 }
@@ -98,7 +151,16 @@ export function addPins(map, pins) {
 export function tileLayer(url) {
     // Only https tile templates; anything else falls back to OpenStreetMap.
     const safe = typeof url === 'string' && url.startsWith('https://') ? url : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-    return L.tileLayer(safe, { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+    return L.tileLayer(safe, {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
+        // Fewer mid-pan tile requests (mobile data friendly), more cached
+        // off-screen tiles so panning back is instant.
+        updateWhenIdle: true,
+        updateInterval: 150,
+        keepBuffer: 4,
+        crossOrigin: true,
+    });
 }
 
 /** "lat,lng" -> [lat, lng], with the launch centre as fallback. */
