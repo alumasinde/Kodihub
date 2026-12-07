@@ -17,20 +17,39 @@ final class CurlHttpClient implements HttpClient
 
     public function postForm(string $url, array $form, array $headers = []): HttpResponse
     {
+        return $this->send($url, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => http_build_query($form, '', '&', PHP_QUERY_RFC3986),
+        ], ['Content-Type' => 'application/x-www-form-urlencoded'] + $headers);
+    }
+
+    public function get(string $url, array $query = [], array $headers = []): HttpResponse
+    {
+        if ($query !== []) {
+            $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        }
+
+        return $this->send($url, [CURLOPT_HTTPGET => true], $headers);
+    }
+
+    /**
+     * @param array<int, mixed>     $options Method-specific curl options.
+     * @param array<string, string> $headers
+     */
+    private function send(string $url, array $options, array $headers): HttpResponse
+    {
         if (!str_starts_with($url, 'https://')) {
             throw new HttpClientError('Only https URLs are allowed.');
         }
 
-        $lines = ['Content-Type: application/x-www-form-urlencoded'];
+        $lines = [];
         foreach ($headers as $name => $value) {
             $lines[] = $name . ': ' . str_replace(["\r", "\n"], '', $value);
         }
 
         $body = '';
         $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query($form, '', '&', PHP_QUERY_RFC3986),
+        curl_setopt_array($ch, $options + [
             CURLOPT_HTTPHEADER => $lines,
             CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
             CURLOPT_TIMEOUT => $this->timeout,

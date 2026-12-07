@@ -1,13 +1,13 @@
 {% extends 'base.twig' %}
 
-{% block title %}{{ app.name }} — Verified rentals in Nairobi{% endblock %}
-
-{% block head %}
-<link rel="stylesheet" href="/assets/vendor/leaflet/1.9.4/leaflet.css">
-<script defer src="/assets/vendor/leaflet/1.9.4/leaflet.js"></script>
-{% endblock %}
+{% block title %}{{ app.name }} · Verified rentals in Nairobi{% endblock %}
 
 {% set nav_active = 'home' %}
+
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
 
 {% block body %}
 <section class="hero">
@@ -26,30 +26,22 @@
 <section class="search-card" aria-label="Search rentals">
     <div class="search-card__tabs" role="group" aria-label="Property type">
         {% for tab in [
-            { icon: 'home', label: 'Houses', on: true },
-            { icon: 'building-2', label: 'Shops' },
-            { icon: 'bed-double', label: 'Bedsitter' },
-            { icon: 'bed-double', label: '1 Bedroom' },
-            { icon: 'bed-double', label: '2 Bedrooms' },
-            { icon: 'chevron-down', label: 'More' },
+            { icon: 'home', label: 'Houses', href: '/map?kind=houses' },
+            { icon: 'building-2', label: 'Business', href: '/map?kind=business-premises' },
+            { icon: 'bed-double', label: 'Bedsitter', href: '/map?category=bedsitter' },
+            { icon: 'bed-double', label: '1 Bedroom', href: '/map?category=1br' },
+            { icon: 'bed-double', label: '2 Bedrooms', href: '/map?category=2br' },
         ] %}
-            <button class="search-tab" type="button" aria-pressed="{{ tab.on|default(false) ? 'true' : 'false' }}">
+            <a class="search-tab" href="{{ tab.href }}">
                 {% include 'components/icon.twig' with { name: tab.icon } only %} {{ tab.label }}
-            </button>
+            </a>
         {% endfor %}
     </div>
-    <form class="search-card__row" method="get" action="/search">
-        <label class="search-card__loc">
-            {% include 'components/icon.twig' with { name: 'locate-fixed' } only %}
-            <span class="visually-hidden">Area</span>
-            <select name="area">
-                <option>{{ app.launch_area }}</option>
-            </select>
-        </label>
+    <form class="search-card__row" method="get" action="/map">
         <label class="search-card__q">
             {% include 'components/icon.twig' with { name: 'search' } only %}
-            <span class="visually-hidden">Search</span>
-            <input type="search" name="q" placeholder="Search by area, estate or landmark...">
+            <span class="visually-hidden">Max move-in cost</span>
+            <input type="number" name="max_move_in" inputmode="numeric" min="0" step="1000" placeholder="Max move-in cost, e.g. 50,000">
         </label>
         <button class="btn" type="submit">Search Properties {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</button>
     </form>
@@ -72,101 +64,53 @@
 
 <div class="section-head">
     <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Available Properties</h2>
-    <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} 247+ verified listings</span>
+    <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ live_count }} verified listing{{ live_count == 1 ? '' : 's' }}</span>
 </div>
 
 <div class="home-split">
     <div class="home-split__list">
-        {% include 'components/listing-card.twig' with {
-            url: '#',
-            title: 'Modern 1 Bedroom — Ruaka',
-            location: 'Ruaka, Nairobi',
-            price: 18000,
-            movein: 36000,
-            image: '/assets/img/listing-1.webp',
-            distance: '2.4 km • 6 min',
-            specs: [
-                { icon: 'bed-double', label: '1 Bed' },
-                { icon: 'bath', label: '1 Bath' },
-                { icon: 'ruler', label: '45 m²' },
-            ],
-        } only %}
-        {% include 'components/listing-card.twig' with {
-            url: '#',
-            title: 'Bright Bedsitter — Rosslyn',
-            location: 'Rosslyn, Nairobi',
-            price: 12500,
-            movein: 25000,
-            image: '/assets/img/listing-2.webp',
-            distance: '3.1 km • 7 min',
-            specs: [
-                { icon: 'bed-double', label: 'Bedsitter' },
-                { icon: 'bath', label: '1 Bath' },
-                { icon: 'ruler', label: '30 m²' },
-            ],
-        } only %}
-        {% include 'components/listing-card.twig' with {
-            url: '#',
-            title: 'Shopfront — Two Rivers',
-            location: 'Two Rivers, Nairobi',
-            price: 35000,
-            movein: 70000,
-            image: '/assets/img/listing-3.webp',
-            distance: '1.8 km • 5 min',
-            specs: [
-                { icon: 'building-2', label: 'Shop' },
-                { icon: 'bath', label: '1 Bath' },
-                { icon: 'ruler', label: '50 m²' },
-            ],
-        } only %}
+        {% for listing in listings %}
+            {% include 'components/listing-card.twig' with { listing: listing, now: now } only %}
+        {% else %}
+            <div class="card u-pad-lg u-center">
+                <h3 class="card__title">Nothing live yet</h3>
+                <p class="muted">Caretakers in {{ app.launch_area }} are adding their vacancies, check back soon.</p>
+                <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
+            </div>
+        {% endfor %}
     </div>
 
     <aside class="home-map" aria-label="Map of verified listings">
-        <div id="home-map" class="home-map__map"></div>
-        <div class="home-map__search">{% include 'components/icon.twig' with { name: 'search' } only %} Search this area</div>
-        <div class="home-map__legend">
-            <span><i class="dot-a"></i>Available</span>
-            <span><i class="dot-r"></i>Rented</span>
-        </div>
+        <div id="home-map" class="home-map__map js-mini-map" data-center="{{ app.map.center }}" data-tile="{{ app.map.tile_url }}" data-pins="pins-data" role="img" aria-label="Map with {{ live_count }} verified listing pins"></div>
         <a class="btn btn--sm home-map__open" href="/map">{% include 'components/icon.twig' with { name: 'external-link' } only %} Open in Map</a>
     </aside>
 </div>
-{% endblock %}
 
-{% block scripts %}
-<script nonce="{{ csp_nonce() }}">
-document.addEventListener('DOMContentLoaded', () => {
-    const el = document.getElementById('home-map');
-    if (!el || typeof L === 'undefined') return;
+{% if popular|length %}
+<section class="u-mt-4" aria-label="Popular searches">
+    <div class="section-head">
+        <h2>{% include 'components/icon.twig' with { name: 'search' } only %} Popular Searches</h2>
+    </div>
+    <div class="chips">
+        {% for p in popular %}
+            <a class="chip" href="{{ p.url }}">{{ p.label }} <span class="chip__count">{{ p.count }}</span></a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
-    const map = L.map(el, { scrollWheelZoom: false }).setView([-1.207, 36.789], 14);
-    L.tileLayer({{ app.map.tile_url|json_encode|raw }}, {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+{% if browse_areas|length %}
+<section class="u-mt-4" aria-label="Browse by area">
+    <div class="section-head">
+        <h2>{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse by Area</h2>
+    </div>
+    <div class="chips">
+        {% for a in browse_areas %}
+            <a class="chip" href="/areas/{{ a.slug }}">{{ a.name }}{% if a.county %}<span class="chip__count">{{ a.county }}</span>{% endif %}</a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
-    const pin = (rented) => L.divIcon({
-        className: '',
-        html: `<span class="map-pin${rented ? ' map-pin--brand' : ''}"><svg class="icon"><use href="/assets/icons.svg#i-home"/></svg></span>`,
-        iconSize: [32, 32],
-        iconAnchor: [16, 32],
-        popupAnchor: [0, -30],
-    });
-
-    const listings = [
-        { pos: [-1.2009, 36.7820], title: 'Modern 1 Bedroom — Ruaka', price: 'KSh 18,000/mo', img: '/assets/img/listing-1.webp' },
-        { pos: [-1.2084, 36.7869], title: 'Bright Bedsitter — Rosslyn', price: 'KSh 12,500/mo', img: '/assets/img/listing-2.webp' },
-        { pos: [-1.2118, 36.7968], title: 'Shopfront — Two Rivers', price: 'KSh 35,000/mo', img: '/assets/img/listing-3.webp' },
-        { pos: [-1.2156, 36.7902], rented: true },
-        { pos: [-1.1994, 36.7911], rented: true },
-    ];
-
-    for (const l of listings) {
-        const m = L.marker(l.pos, { icon: pin(l.rented) }).addTo(map);
-        if (l.title) {
-            m.bindPopup(`<div class="map-popup"><img src="${l.img}" alt=""><b>${l.title}</b><span class="money">${l.price}</span></div>`);
-        }
-    }
-});
-</script>
+<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
 {% endblock %}

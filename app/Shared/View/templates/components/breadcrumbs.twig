@@ -1,0 +1,11 @@
+{# Breadcrumb trail. Param: crumbs = list of {name, url} (url null on the last item). #}
+<nav class="crumbs" aria-label="Breadcrumb">
+    {% for crumb in crumbs %}
+        {% if crumb.url %}
+            <a href="{{ crumb.url }}">{{ crumb.name }}</a>
+        {% else %}
+            <span aria-current="page">{{ crumb.name }}</span>
+        {% endif %}
+        {% if not loop.last %}<span class="crumbs__sep" aria-hidden="true">›</span>{% endif %}
+    {% endfor %}
+</nav>

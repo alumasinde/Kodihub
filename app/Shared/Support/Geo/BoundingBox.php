@@ -54,6 +54,17 @@ final class BoundingBox
         return new self($south, $west, $north, $east);
     }
 
+    /** This box, shrunk around its centre so neither side spans more than $maxDegrees. */
+    public function limitedTo(float $maxDegrees): self
+    {
+        $halfLat = min(($this->north - $this->south) / 2, $maxDegrees / 2);
+        $halfLng = min(($this->east - $this->west) / 2, $maxDegrees / 2);
+        $lat = ($this->south + $this->north) / 2;
+        $lng = ($this->west + $this->east) / 2;
+
+        return new self($lat - $halfLat, $lng - $halfLng, $lat + $halfLat, $lng + $halfLng);
+    }
+
     /** The square that encloses a circle of $radiusM around $center. */
     public static function around(GeoPoint $center, float $radiusM): self
     {

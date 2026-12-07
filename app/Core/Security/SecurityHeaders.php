@@ -14,11 +14,13 @@ final class SecurityHeaders implements Middleware
      * @param bool  $https     Send HSTS only when the site is served over TLS.
      * @param string $tileHost Map tile host allowed in img-src ('' for none).
      * @param bool   $turnstile Allow Cloudflare Turnstile's script and frame origins.
+     * @param bool   $noindex  Staging/dev: X-Robots-Tag on every response (design §15).
      */
     public function __construct(
         private readonly bool $https,
         private readonly string $tileHost,
         private readonly bool $turnstile = false,
+        private readonly bool $noindex = false,
     ) {
     }
 
@@ -59,6 +61,9 @@ final class SecurityHeaders implements Middleware
 
         if ($this->https) {
             $response->withHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+        if ($this->noindex) {
+            $response->withHeader('X-Robots-Tag', 'noindex');
         }
 
         return $response;

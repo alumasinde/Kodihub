@@ -1,34 +1,37 @@
-{# Horizontal listing card. Params:
-   url, title, location, price (int KES), movein (int KES, optional),
-   specs: [{icon, label}], image (optional), distance (optional),
-   verified (bool, default true), period (default '/mo') #}
-<article class="listing-row">
+{# Live listing card. Params: listing (App\Modules\Listings\Listing), now (DateTimeImmutable). #}
+<article class="listing-row" data-listing="{{ listing.publicId }}">
     <div class="listing-row__media">
-        {% if image is defined and image %}<img src="{{ image }}" alt="" loading="lazy">{% endif %}
-        {% if verified|default(true) %}
-            {% include 'components/badge.twig' with { label: 'Verified', tone: 'verified', icon: 'circle-check' } only %}
+        {% if listing.firstPhoto %}
+            <img src="/files/{{ listing.firstPhoto }}" alt="" loading="lazy" decoding="async" width="960" height="640">
+        {% else %}
+            <span class="listing-row__nophoto">
+                {% include 'components/icon.twig' with { name: listing.kindCode == 'shop' ? 'building-2' : 'home' } only %}
+                <span>Photos coming</span>
+            </span>
         {% endif %}
-        <button class="listing-row__fav" type="button" aria-label="Save to favourites">
-            {% include 'components/icon.twig' with { name: 'heart' } only %}
-        </button>
-        {% if distance is defined and distance %}<span class="listing-row__dist">{{ distance }}</span>{% endif %}
+        {% include 'components/badge.twig' with { label: 'Verified', tone: 'verified', icon: 'circle-check' } only %}
     </div>
     <div class="listing-row__body">
-        <h3 class="listing-row__title"><a href="{{ url }}">{{ title }}</a></h3>
+        <h3 class="listing-row__title"><a href="{{ listing.url }}">{{ listing.categoryLabel }} · {{ listing.buildingName }}</a></h3>
         <span class="listing-row__loc">
-            {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ location }}
+            {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ listing.areaName }}
         </span>
-        <span class="listing-row__price mono">KSh {{ price|number_format(0, '.', ',') }}{{ period|default('/mo') }}</span>
-        {% if movein is defined and movein %}
-            <span class="listing-row__movein">Move-in: KSh {{ movein|number_format(0, '.', ',') }}</span>
-        {% endif %}
+        <span class="listing-row__price mono">KSh {{ listing.rent|number_format(0, '.', ',') }}/mo</span>
+        <span class="listing-row__movein">Move-in: KSh {{ listing.moveInCost|number_format(0, '.', ',') }}</span>
         <div class="listing-row__specs">
-            {% for spec in specs %}
-                <span>{% include 'components/icon.twig' with { name: spec.icon } only %} {{ spec.label }}</span>
-            {% endfor %}
+            {% if listing.floor is not null and listing.floor != '' %}
+                <span>{% include 'components/icon.twig' with { name: 'building-2' } only %} {% if listing.floor matches '/^[0-9]+$/' %}{{ listing.floor == '0' ? 'Ground floor' : 'Floor ' ~ listing.floor }}{% else %}{{ listing.floor }}{% endif %}</span>
+            {% endif %}
+            {% if listing.direct %}
+                <span>{% include 'components/icon.twig' with { name: 'handshake' } only %} Direct deal</span>
+            {% endif %}
+            {% if listing.hasFreeViewing %}
+                <span>{% include 'components/icon.twig' with { name: 'eye' } only %} Free viewing</span>
+            {% endif %}
+            <span class="muted">{% include 'components/icon.twig' with { name: 'clock' } only %} {{ listing.verifiedAgo(now) }}</span>
         </div>
         <div class="listing-row__cta">
-            <a class="btn btn--sm" href="{{ url }}">View Details {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+            <a class="btn btn--sm" href="{{ listing.url }}">View Details {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
         </div>
     </div>
 </article>

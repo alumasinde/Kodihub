@@ -31,6 +31,6 @@ final class AuthError extends RuntimeException
 
     public static function namesRequired(): self
     {
-        return new self('This number is new here — enter your first and last name to create the account.');
+        return new self('This number is new here, enter your first and last name to create the account.');
     }
 }

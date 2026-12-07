@@ -38,7 +38,12 @@ final class AuthMiddleware implements Middleware
 
         if ($user === null) {
             if (strtoupper($request->method) === 'GET' && !$request->isHtmx()) {
-                return Response::redirect('/login');
+                $target = $request->path;
+                if ($request->query !== []) {
+                    $target .= '?' . http_build_query($request->query);
+                }
+
+                return Response::redirect('/login?next=' . rawurlencode($target));
             }
 
             throw HttpException::unauthorized('Sign in first.');

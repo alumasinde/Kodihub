@@ -3,15 +3,37 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    {# htmx would inject a <style> for its indicators, which the CSP (style-src 'self') blocks; app.css has them. #}
+    <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
     <meta name="theme-color" content="{{ app.color }}">
     {# No global csrf meta: csrf_token() creates a session cookie. Forms embed the field instead. #}
+    {% if seo is defined %}
+    {# One Seo object per page (design §15). Safe default: noindex unless a controller opted in. #}
+    <title>{{ seo.title }}</title>
+    <meta name="description" content="{{ seo.description }}">
+    <link rel="canonical" href="{{ app.url }}{{ seo.canonical }}">
+    <meta name="robots" content="{{ seo.robots }}">
+    <meta property="og:title" content="{{ seo.title }}">
+    <meta property="og:description" content="{{ seo.description }}">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="{{ app.url }}{{ seo.canonical }}">
+    {% if seo.ogImage %}<meta property="og:image" content="{{ app.url }}{{ seo.ogImage }}">{% endif %}
+    {% for ld in seo.jsonLd %}
+    <script type="application/ld+json">{{ ld|raw }}</script>
+    {% endfor %}
+    {% else %}
     <title>{% block title %}{{ app.name }}{% endblock %}</title>
+    {% endif %}
     <link rel="stylesheet" href="/assets/css/app.css">
     <script defer src="/assets/vendor/htmx/2.0.4/htmx.min.js"></script>
-    <script defer src="/assets/vendor/alpine/3.14.9/alpine.min.js"></script>
+    {# boot.js lives in <head>: it survives hx-boost swaps and re-inits components
+       on each htmx:load. Per-page <script> tags in the body never re-run after a
+       boosted navigation, so components must not be loaded that way. #}
+    <script type="module" src="/assets/js/boot.js"></script>
     {% block head %}{% endblock %}
 </head>
 <body hx-boost="true">
+    {% set viewer = viewer() %}
     <header class="site-header">
         <a class="brand" href="/">
             <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
@@ -22,17 +44,35 @@
             <a class="nav-link" href="/" {% if nav_active|default('') == 'home' %}aria-current="page"{% endif %}>
                 {%- include 'components/icon.twig' with { name: 'home' } only %} Home
             </a>
-            <a class="nav-link" href="/properties" {% if nav_active|default('') == 'properties' %}aria-current="page"{% endif %}>
-                Properties {% include 'components/icon.twig' with { name: 'chevron-down' } only %}
-            </a>
+            <div class="nav-item">
+                <a class="nav-link" href="/map" {% if nav_active|default('') == 'properties' %}aria-current="page"{% endif %}>
+                    Properties {% include 'components/icon.twig' with { name: 'chevron-down' } only %}
+                </a>
+                <div class="nav-drop" role="menu" aria-label="Property types">
+                    <a href="/map?kind=houses">Houses</a>
+                    <a href="/map?kind=shop">Business premises</a>
+                    <a href="/map?category=bedsitter">Bedsitters</a>
+                    <a href="/map?category=1br">1 Bedroom</a>
+                    <a href="/map?category=2br">2 Bedrooms</a>
+                    <a href="/map?category=3br">3+ Bedrooms</a>
+                </div>
+            </div>
             <a class="nav-link" href="/map" {% if nav_active|default('') == 'map' %}aria-current="page"{% endif %}>Map</a>
+            {% if viewer and viewer.hasPermission('building.manage') %}
+                <a class="nav-link" href="/field" {% if nav_active|default('') == 'field' %}aria-current="page"{% endif %}>Field</a>
+            {% endif %}
             <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
             <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
             {% endblock %}
         </nav>
         <div class="header-actions">
-            <a class="wa" href="#" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>
-            <a class="signin" href="/login">Sign In</a>
+            {% if app.whatsapp %}<a class="wa" href="https://wa.me/{{ app.whatsapp }}" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>{% endif %}
+            {% if viewer %}
+                <a class="signin" href="/my/listings">{% include 'components/icon.twig' with { name: 'user' } only %} {{ viewer.firstName }}</a>
+                <form method="post" action="/logout" class="signout">{{ csrf_field() }}<button class="signin" type="submit">Sign out</button></form>
+            {% else %}
+                <a class="signin" href="/login">Sign In</a>
+            {% endif %}
             <a class="btn btn--sm" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List Your Property</a>
         </div>
     </header>
@@ -49,7 +89,6 @@
 
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
-    <script type="module" src="/assets/js/ui.js"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

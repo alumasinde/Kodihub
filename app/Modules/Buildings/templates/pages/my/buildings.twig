@@ -1,6 +1,6 @@
 {% extends 'base.twig' %}
 
-{% block title %}My buildings — {{ app.name }}{% endblock %}
+{% block title %}My buildings · {{ app.name }}{% endblock %}
 
 {% block body %}
 <main class="page">
@@ -14,7 +14,7 @@
     {% if buildings is empty %}
         <div class="card u-pad-lg u-center">
             <h3 class="card__title">No buildings yet</h3>
-            <p class="muted">Add your building once — pin it on the map and note water, security and fibre.</p>
+            <p class="muted">Add your building once, pin it on the map and note water, security and fibre.</p>
             <a class="btn" href="/my/buildings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Add building</a>
         </div>
     {% else %}

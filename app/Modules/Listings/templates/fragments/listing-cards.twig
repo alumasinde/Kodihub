@@ -1,0 +1,20 @@
+{# htmx swap target: the list the map's viewport produced. map.js reads #pins-update[data-pins] after the swap. #}
+{% if total|default(0) > listings|length %}
+    <p class="list-note">
+        {% include 'components/icon.twig' with { name: 'map-pin' } only %}
+        Showing {{ listings|length }} of {{ capped|default(false) ? total ~ '+' : total }} here, zoom in or add a filter to narrow it down.
+    </p>
+{% endif %}
+{% for listing in listings %}
+    {% include 'components/listing-card.twig' with { listing: listing, now: now } only %}
+{% else %}
+    <div class="empty-state">
+        {% include 'components/icon.twig' with { name: 'search' } only %}
+        <p><strong>Nothing live in this part of the map.</strong></p>
+        <p class="muted">Zoom out, drag the map, or clear a filter. Every pin is a vacancy confirmed in the last 7 days.</p>
+    </div>
+{% endfor %}
+{% if pins is defined %}
+{# Not a <script>: htmx strips those from swaps. Autoescape makes the attribute safe. #}
+<div id="pins-update" hidden data-pins="{{ pins|json_encode }}"></div>
+{% endif %}

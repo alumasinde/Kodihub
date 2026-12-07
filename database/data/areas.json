@@ -1,0 +1,1701 @@
+{
+    "about": "KodiHub area directory (design §15). County > area (hub) > estate. Edit names, aliases and grouping here, then run `php bin/console areas:geocode` to fill centres from OpenStreetMap and `php bin/console areas:seed` to write database/seeds/020_areas.sql. Coordinates and osm refs: data © OpenStreetMap contributors, ODbL 1.0.",
+    "counties": [
+        {
+            "name": "Nairobi",
+            "slug": "nairobi",
+            "areas": [
+                {
+                    "name": "Nairobi CBD",
+                    "slug": "nairobi-cbd",
+                    "aliases": [
+                        "CBD",
+                        "Nairobi Town",
+                        "City Centre"
+                    ],
+                    "estates": [],
+                    "radius_m": 1500,
+                    "lat": -1.2841,
+                    "lng": 36.8233,
+                    "place": "manual"
+                },
+                {
+                    "name": "Westlands",
+                    "estates": [
+                        {
+                            "name": "Parklands",
+                            "lat": -1.2630616,
+                            "lng": 36.8106288,
+                            "osm": "node/30402770",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Highridge",
+                            "lat": -1.2556111,
+                            "lng": 36.8065531,
+                            "osm": "node/11139194275",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Spring Valley",
+                            "lat": -1.2533393,
+                            "lng": 36.7929369,
+                            "osm": "node/6422785128",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Riverside",
+                            "lat": -1.2814615,
+                            "lng": 36.832695,
+                            "osm": "node/12886374887",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Loresho",
+                            "lat": -1.2568211,
+                            "lng": 36.7521131,
+                            "osm": "node/5580877220",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Kyuna",
+                            "lat": -1.2512727,
+                            "lng": 36.7801124,
+                            "osm": "node/11139194276",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Kitisuru",
+                            "aliases": [
+                                "Kitusuru"
+                            ],
+                            "lat": -1.2403787,
+                            "lng": 36.77103,
+                            "osm": "node/10815798768",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Mountain View",
+                            "lat": -1.2694782,
+                            "lng": 36.7389066,
+                            "osm": "way/629836146",
+                            "place": "residential"
+                        },
+                        {
+                            "name": "Brookside",
+                            "lat": -1.2589195,
+                            "lng": 36.7931289,
+                            "osm": "node/13589713118",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Chiromo",
+                            "lat": -1.2708313,
+                            "lng": 36.8063848,
+                            "osm": "node/10572559374",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Kangemi",
+                            "lat": -1.2680073,
+                            "lng": 36.7522966,
+                            "osm": "node/5580872745",
+                            "place": "suburb"
+                        }
+                    ],
+                    "lat": -1.2647561,
+                    "lng": 36.8018415,
+                    "osm": "node/30121815",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Gigiri",
+                    "estates": [
+                        {
+                            "name": "Rosslyn",
+                            "lat": -1.2178086,
+                            "lng": 36.7938653,
+                            "osm": "node/289905600",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Two Rivers",
+                            "aliases": [
+                                "Two Rivers Mall"
+                            ],
+                            "query": "Two Rivers Mall",
+                            "lat": -1.2107912,
+                            "lng": 36.7952337,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Runda",
+                            "lat": -1.2182119,
+                            "lng": 36.8089887,
+                            "osm": "node/272712144",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Nyari",
+                            "lat": -1.230071,
+                            "lng": 36.7882606,
+                            "osm": "node/289905737",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Muthaiga",
+                            "lat": -1.2530907,
+                            "lng": 36.8301036,
+                            "osm": "node/6422783585",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Muthaiga North",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.2325029,
+                    "lng": 36.8072952,
+                    "osm": "node/272706882",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kilimani",
+                    "estates": [
+                        {
+                            "name": "Hurlingham",
+                            "lat": -1.2914062,
+                            "lng": 36.7953128,
+                            "osm": "node/1333657670",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Adams Arcade",
+                            "lat": -1.300728,
+                            "lng": 36.7805359,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Woodley",
+                            "lat": -1.3053462,
+                            "lng": 36.7793234,
+                            "osm": "node/12886303112",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Jamhuri",
+                            "aliases": [
+                                "Jamhuri Estate"
+                            ],
+                            "lat": -1.3053718,
+                            "lng": 36.7704302,
+                            "osm": "node/11414628952",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Golf Course",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.2960146,
+                    "lng": 36.7817791,
+                    "osm": "node/13566448227",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kileleshwa",
+                    "estates": [],
+                    "lat": -1.2767338,
+                    "lng": 36.7879011,
+                    "osm": "node/30405983",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Lavington",
+                    "estates": [
+                        {
+                            "name": "Valley Arcade",
+                            "lat": -1.2909694,
+                            "lng": 36.7703564,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.2740678,
+                    "lng": 36.7762269,
+                    "osm": "node/5422065886",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kawangware",
+                    "estates": [
+                        {
+                            "name": "Gatina",
+                            "lat": -1.275106,
+                            "lng": 36.7598523,
+                            "osm": "node/11757780435",
+                            "place": "neighbourhood"
+                        }
+                    ],
+                    "lat": -1.2784631,
+                    "lng": 36.751643,
+                    "osm": "node/1744672553",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Dagoretti",
+                    "estates": [
+                        {
+                            "name": "Uthiru",
+                            "lat": -1.2606817,
+                            "lng": 36.7112127,
+                            "osm": "node/11913250811",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Riruta",
+                            "lat": -1.2880867,
+                            "lng": 36.7361355,
+                            "osm": "node/11407318879",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Waithaka",
+                            "lat": -1.2833,
+                            "lng": 36.7166,
+                            "osm": "node/44910765",
+                            "place": "village"
+                        }
+                    ],
+                    "lat": -1.2835913,
+                    "lng": 36.7246656,
+                    "osm": "relation/16362605",
+                    "place": "ward"
+                },
+                {
+                    "name": "Karen",
+                    "estates": [
+                        {
+                            "name": "Hardy",
+                            "lat": -1.3638925,
+                            "lng": 36.7364788,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Bogani",
+                            "lat": -1.3529754,
+                            "lng": 36.728927,
+                            "osm": "node/13658944033",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Miotoni",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Kuwinda",
+                            "lat": -1.3367804,
+                            "lng": 36.7416885,
+                            "osm": "approximate/2",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.3283746,
+                    "lng": 36.7049676,
+                    "osm": "node/30031183",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Lang'ata",
+                    "aliases": [
+                        "Langata Road"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Southlands",
+                            "lat": -1.3209728,
+                            "lng": 36.7876553,
+                            "osm": "node/11414582438",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Otiende",
+                            "lat": -1.3233218,
+                            "lng": 36.7791581,
+                            "osm": "node/11407640428",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Mugumoini",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Nairobi West",
+                            "lat": -1.3087022,
+                            "lng": 36.8230975,
+                            "osm": "node/544377108",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Madaraka",
+                            "lat": -1.3074039,
+                            "lng": 36.8153361,
+                            "osm": "way/144115492",
+                            "place": "residential",
+                            "osm_aliases": [
+                                "Madaraka Estate"
+                            ]
+                        }
+                    ],
+                    "query": "Langata",
+                    "lat": -1.3328938,
+                    "lng": 36.7816659,
+                    "osm": "node/6065491374",
+                    "place": "suburb"
+                },
+                {
+                    "name": "South B",
+                    "estates": [
+                        {
+                            "name": "Hazina",
+                            "lat": -1.3160156,
+                            "lng": 36.8485291,
+                            "osm": "node/1580162024",
+                            "place": "residential",
+                            "osm_aliases": [
+                                "Hazina Estate"
+                            ]
+                        }
+                    ],
+                    "lat": -1.3141724,
+                    "lng": 36.8376708,
+                    "osm": "node/10271121690",
+                    "place": "suburb"
+                },
+                {
+                    "name": "South C",
+                    "estates": [
+                        {
+                            "name": "Bellevue",
+                            "lat": -1.3204942,
+                            "lng": 36.838229,
+                            "osm": "way/663142800",
+                            "place": "residential",
+                            "osm_aliases": [
+                                "Bellevue Estate"
+                            ]
+                        },
+                        {
+                            "name": "Akiba",
+                            "lat": -1.3288657,
+                            "lng": 36.7850603,
+                            "osm": "way/883181419",
+                            "place": "residential",
+                            "osm_aliases": [
+                                "Akiba Estate"
+                            ]
+                        }
+                    ],
+                    "lat": -1.3188367,
+                    "lng": 36.8278221,
+                    "osm": "node/30031480",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Industrial Area",
+                    "estates": [
+                        {
+                            "name": "Viwandani",
+                            "lat": -1.3031515,
+                            "lng": 36.8708789,
+                            "osm": "node/11407583745",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Mukuru kwa Njenga",
+                            "aliases": [
+                                "Kwa Njenga"
+                            ],
+                            "lat": -1.3196281,
+                            "lng": 36.8865325,
+                            "osm": "node/10271095499",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Mukuru kwa Reuben",
+                            "aliases": [
+                                "Kwa Reuben"
+                            ],
+                            "lat": -1.3139083,
+                            "lng": 36.88422,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.3045352,
+                    "lng": 36.8441856,
+                    "osm": "node/11786766111",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Embakasi",
+                    "estates": [
+                        {
+                            "name": "Fedha",
+                            "aliases": [
+                                "Fedha Estate"
+                            ],
+                            "lat": -1.3156695,
+                            "lng": 36.8984952,
+                            "osm": "node/10236139807",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Nyayo Estate",
+                            "aliases": [
+                                "Nyayo Embakasi"
+                            ],
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Tassia",
+                            "lat": -1.307049,
+                            "lng": 36.8986034,
+                            "osm": "node/10236114247",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Pipeline",
+                            "lat": -1.3200602,
+                            "lng": 36.8935826,
+                            "osm": "node/10271095496",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Imara Daima",
+                            "lat": -1.3231769,
+                            "lng": 36.8795604,
+                            "osm": "node/10271095500",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Villa Franca",
+                            "lat": -1.3254223,
+                            "lng": 36.8827395,
+                            "osm": "node/10271124999",
+                            "place": "neighbourhood",
+                            "osm_aliases": [
+                                "Villa Franca Estate"
+                            ]
+                        }
+                    ],
+                    "lat": -1.3076101,
+                    "lng": 36.934159,
+                    "osm": "relation/16248854",
+                    "place": "ward"
+                },
+                {
+                    "name": "Donholm",
+                    "estates": [
+                        {
+                            "name": "Greenspan",
+                            "lat": -1.2887687,
+                            "lng": 36.9014839,
+                            "osm": "approximate/6",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Savannah",
+                            "lat": -1.2925649,
+                            "lng": 36.9024807,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.3038867,
+                    "lng": 36.88788,
+                    "osm": "node/12886264391",
+                    "place": "locality"
+                },
+                {
+                    "name": "Umoja",
+                    "estates": [
+                        {
+                            "name": "Umoja I",
+                            "aliases": [
+                                "Umoja 1",
+                                "Umoja One"
+                            ],
+                            "lat": -1.2778674,
+                            "lng": 36.8880887,
+                            "osm": "node/482840485",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Umoja II",
+                            "aliases": [
+                                "Umoja 2",
+                                "Umoja Two"
+                            ],
+                            "lat": -1.2818728,
+                            "lng": 36.8993397,
+                            "osm": "node/482840487",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Umoja Innercore",
+                            "lat": -1.2823008,
+                            "lng": 36.8913652,
+                            "osm": "node/482840486",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Tena",
+                            "lat": -1.291211,
+                            "lng": 36.8877239,
+                            "osm": "node/10819696307",
+                            "place": "quarter"
+                        }
+                    ],
+                    "lat": -1.2834369,
+                    "lng": 36.8928409,
+                    "osm": "node/11407583720",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Buruburu",
+                    "aliases": [
+                        "Buru Buru"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Maringo",
+                            "lat": -1.2949998,
+                            "lng": 36.8660393,
+                            "osm": "node/10236080847",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Hamza",
+                            "lat": -1.2933223,
+                            "lng": 36.8747007,
+                            "osm": "node/10236080849",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Jericho",
+                            "lat": -1.2873949,
+                            "lng": 36.870482,
+                            "osm": "node/10233413320",
+                            "place": "quarter"
+                        }
+                    ],
+                    "lat": -1.2861866,
+                    "lng": 36.8774336,
+                    "osm": "node/10271071031",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kayole",
+                    "estates": [
+                        {
+                            "name": "Komarock",
+                            "lat": -1.2726556,
+                            "lng": 36.9077371,
+                            "osm": "node/14030295430",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Saika",
+                            "lat": -1.25938,
+                            "lng": 36.9096377,
+                            "osm": "node/10240843374",
+                            "place": "quarter"
+                        }
+                    ],
+                    "lat": -1.2667475,
+                    "lng": 36.9193623,
+                    "osm": "node/544377110",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Njiru",
+                    "estates": [
+                        {
+                            "name": "Chokaa",
+                            "lat": -1.2508615,
+                            "lng": 36.9517644,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.2545703,
+                    "lng": 36.9920563,
+                    "osm": "relation/16248849",
+                    "place": "ward"
+                },
+                {
+                    "name": "Utawala",
+                    "estates": [
+                        {
+                            "name": "Mihango",
+                            "lat": -1.2751349,
+                            "lng": 36.951077,
+                            "osm": "node/11786729829",
+                            "place": "suburb"
+                        }
+                    ],
+                    "lat": -1.2843808,
+                    "lng": 36.9680714,
+                    "osm": "node/11786729828",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Ruai",
+                    "estates": [
+                        {
+                            "name": "Kamulu",
+                            "lat": -1.2825126,
+                            "lng": 37.0637026,
+                            "osm": "node/709781398",
+                            "place": "suburb"
+                        }
+                    ],
+                    "lat": -1.2689967,
+                    "lng": 36.9915483,
+                    "osm": "node/529361284",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Dandora",
+                    "estates": [],
+                    "lat": -1.2449083,
+                    "lng": 36.9060802,
+                    "osm": "node/11399884319",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kariobangi",
+                    "estates": [
+                        {
+                            "name": "Kariobangi North",
+                            "lat": -1.2531457,
+                            "lng": 36.8815023,
+                            "osm": "node/44996668",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Kariobangi South",
+                            "lat": -1.2663343,
+                            "lng": 36.8820657,
+                            "osm": "node/10572587831",
+                            "place": "neighbourhood"
+                        }
+                    ],
+                    "lat": -1.2590939,
+                    "lng": 36.8819135,
+                    "osm": "node/11665246126",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Ruaraka",
+                    "estates": [
+                        {
+                            "name": "Baba Dogo",
+                            "lat": -1.2443291,
+                            "lng": 36.8865237,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Lucky Summer",
+                            "lat": -1.2395593,
+                            "lng": 36.8979793,
+                            "osm": "node/11217863361",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Korogocho",
+                            "lat": -1.2517501,
+                            "lng": 36.8903088,
+                            "osm": "node/289911998",
+                            "place": "neighbourhood"
+                        }
+                    ],
+                    "lat": -1.2429941,
+                    "lng": 36.8756191,
+                    "osm": "node/289911540",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Kasarani",
+                    "estates": [
+                        {
+                            "name": "Mwiki",
+                            "lat": -1.2327573,
+                            "lng": 36.9332678,
+                            "osm": "node/544377113",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Clay City",
+                            "lat": -1.2127561,
+                            "lng": 36.9099855,
+                            "osm": "node/11413149038",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Seasons",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Sunton",
+                            "lat": -1.234369,
+                            "lng": 36.9199887,
+                            "osm": "node/11399873437",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Hunters",
+                            "lat": -1.2253176,
+                            "lng": 36.9239644,
+                            "osm": "way/375137152",
+                            "place": "residential"
+                        },
+                        {
+                            "name": "Kahawa West",
+                            "lat": -1.1863052,
+                            "lng": 36.9068145,
+                            "osm": "node/2393090122",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Githurai 44",
+                            "query": "Githurai",
+                            "lat": -1.202837,
+                            "lng": 36.9168588,
+                            "osm": "way/677844262",
+                            "place": "suburb",
+                            "osm_aliases": [
+                                "Githurai"
+                            ]
+                        }
+                    ],
+                    "lat": -1.2124598,
+                    "lng": 36.8829731,
+                    "osm": "relation/16247557",
+                    "place": "ward"
+                },
+                {
+                    "name": "Roysambu",
+                    "estates": [
+                        {
+                            "name": "Zimmerman",
+                            "lat": -1.2106686,
+                            "lng": 36.8963084,
+                            "osm": "node/4194272132",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Mirema",
+                            "lat": -1.208857,
+                            "lng": 36.8875605,
+                            "osm": "node/11413149039",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Thome",
+                            "lat": -1.2209952,
+                            "lng": 36.8748945,
+                            "osm": "node/5472951332",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Garden Estate",
+                            "lat": -1.2219361,
+                            "lng": 36.8633024,
+                            "osm": "node/289908114",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Marurui",
+                            "lat": -1.2062212,
+                            "lng": 36.8708795,
+                            "osm": "node/289908859",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Ridgeways",
+                            "lat": -1.2248194,
+                            "lng": 36.843321,
+                            "osm": "node/289908039",
+                            "place": "suburb"
+                        }
+                    ],
+                    "lat": -1.2188396,
+                    "lng": 36.8867392,
+                    "osm": "node/4194272131",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Eastleigh",
+                    "estates": [
+                        {
+                            "name": "California",
+                            "lat": -1.2817208,
+                            "lng": 36.8488795,
+                            "osm": "node/11438769856",
+                            "place": "neighbourhood"
+                        }
+                    ],
+                    "lat": -1.2743401,
+                    "lng": 36.8489576,
+                    "osm": "node/1271148451",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Ngara",
+                    "estates": [
+                        {
+                            "name": "Pangani",
+                            "lat": -1.2648989,
+                            "lng": 36.8372708,
+                            "osm": "node/5475196480",
+                            "place": "suburb"
+                        }
+                    ],
+                    "lat": -1.2735233,
+                    "lng": 36.8286211,
+                    "osm": "node/5475093930",
+                    "place": "suburb"
+                },
+                {
+                    "name": "Mathare",
+                    "estates": [
+                        {
+                            "name": "Huruma",
+                            "lat": -1.2587253,
+                            "lng": 36.8715039,
+                            "osm": "node/10771290581",
+                            "place": "quarter"
+                        }
+                    ],
+                    "lat": -1.2650108,
+                    "lng": 36.8495701,
+                    "osm": "node/11155030940",
+                    "place": "village"
+                },
+                {
+                    "name": "Pumwani",
+                    "estates": [
+                        {
+                            "name": "Majengo",
+                            "lat": -1.284127,
+                            "lng": 36.8445754,
+                            "osm": "node/11438863482",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Shauri Moyo",
+                            "lat": -1.2907849,
+                            "lng": 36.8485792,
+                            "osm": "node/9803223510",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Ziwani",
+                            "lat": -1.2791038,
+                            "lng": 36.8382832,
+                            "osm": "node/11139194274",
+                            "place": "quarter"
+                        },
+                        {
+                            "name": "Kariokor",
+                            "lat": -1.2788772,
+                            "lng": 36.8360883,
+                            "osm": "node/5475170856",
+                            "place": "quarter"
+                        }
+                    ],
+                    "lat": -1.2817979,
+                    "lng": 36.8453526,
+                    "osm": "node/5475175856",
+                    "place": "suburb"
+                }
+            ]
+        },
+        {
+            "name": "Kiambu",
+            "slug": "kiambu",
+            "areas": [
+                {
+                    "name": "Ruaka",
+                    "aliases": [
+                        "Ruaka Town",
+                        "Ruaka Town Centre"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Ndenderu",
+                            "lat": -1.1939265,
+                            "lng": 36.7449575,
+                            "osm": "node/5524664378",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Muchatha",
+                            "lat": -1.1913909,
+                            "lng": 36.7756847,
+                            "osm": "node/5581701615",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Gacharage",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Joyland",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.205646,
+                    "lng": 36.7844571,
+                    "osm": "way/683043587",
+                    "place": "town"
+                },
+                {
+                    "name": "Kiambu Town",
+                    "slug": "kiambu-town",
+                    "query": "Kiambu",
+                    "estates": [
+                        {
+                            "name": "Thindigua",
+                            "lat": -1.2037243,
+                            "lng": 36.8390113,
+                            "osm": "node/5383781968",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Ndumberi",
+                            "lat": -1.152163,
+                            "lng": 36.805548,
+                            "osm": "node/2106720437",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Riabai",
+                            "lat": -1.1642089,
+                            "lng": 36.843905,
+                            "osm": "node/5362635876",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Kirigiti",
+                            "lat": -1.171762,
+                            "lng": 36.8423494,
+                            "osm": "node/5362635875",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Ting'ang'a",
+                            "lat": -1.130892,
+                            "lng": 36.8129298,
+                            "osm": "node/2106720436",
+                            "place": "village"
+                        }
+                    ],
+                    "lat": -1.1663925,
+                    "lng": 36.8252791,
+                    "osm": "node/1124781912",
+                    "place": "town",
+                    "osm_aliases": [
+                        "Kiambu"
+                    ]
+                },
+                {
+                    "name": "Karuri",
+                    "estates": [
+                        {
+                            "name": "Banana Hill",
+                            "aliases": [
+                                "Banana"
+                            ],
+                            "query": "Banana",
+                            "lat": -1.1736827,
+                            "lng": 36.7575458,
+                            "osm": "node/5561711226",
+                            "place": "suburb",
+                            "osm_aliases": [
+                                "Banana"
+                            ]
+                        },
+                        {
+                            "name": "Kihara",
+                            "lat": -1.217081,
+                            "lng": 36.7682586,
+                            "osm": "relation/16075978",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Kihara ward"
+                            ]
+                        }
+                    ],
+                    "lat": -1.1753541,
+                    "lng": 36.7553477,
+                    "osm": "node/12886303122",
+                    "place": "town"
+                },
+                {
+                    "name": "Kabete",
+                    "estates": [
+                        {
+                            "name": "Wangige",
+                            "lat": -1.2199335,
+                            "lng": 36.7130199,
+                            "osm": "node/5219991324",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Gachie",
+                            "lat": -1.21676,
+                            "lng": 36.766169,
+                            "osm": "node/45004663",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Lower Kabete",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Nyathuna",
+                            "lat": -1.184465,
+                            "lng": 36.6786157,
+                            "osm": "node/14050690136",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Gitaru",
+                            "lat": -1.2326784,
+                            "lng": 36.6693099,
+                            "osm": "node/4379235094",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Muguga",
+                            "lat": -1.2563042,
+                            "lng": 36.6582129,
+                            "osm": "node/8988367481",
+                            "place": "neighbourhood"
+                        }
+                    ],
+                    "lat": -1.2183049,
+                    "lng": 36.7075751,
+                    "osm": "relation/16011335",
+                    "place": "ward"
+                },
+                {
+                    "name": "Kikuyu",
+                    "aliases": [
+                        "Kikuyu Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Kinoo",
+                            "lat": -1.2549822,
+                            "lng": 36.6900807,
+                            "osm": "relation/16075973",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Kinoo ward"
+                            ]
+                        },
+                        {
+                            "name": "Regen",
+                            "lat": -1.2456825,
+                            "lng": 36.6801187,
+                            "osm": "approximate/3",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Zambezi",
+                            "lat": -1.2127776,
+                            "lng": 36.6604826,
+                            "osm": "node/10860416169",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Thogoto",
+                            "lat": -1.2666,
+                            "lng": 36.6666,
+                            "osm": "node/44914638",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Sigona",
+                            "lat": -1.2219076,
+                            "lng": 36.6564128,
+                            "osm": "node/13975481680",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Gikambura",
+                            "lat": -1.2833,
+                            "lng": 36.6333,
+                            "osm": "node/45000094",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Kamangu",
+                            "lat": -1.2387313,
+                            "lng": 36.600875,
+                            "osm": "node/8988392824",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Nachu",
+                            "lat": -1.2356557,
+                            "lng": 36.5530324,
+                            "osm": "node/762002622",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Karai",
+                            "lat": -1.2748951,
+                            "lng": 36.6467211,
+                            "osm": "relation/16075968",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Karai ward"
+                            ]
+                        },
+                        {
+                            "name": "Ondiri",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Lusigetti",
+                            "lat": -1.2666,
+                            "lng": 36.6,
+                            "osm": "node/44930438",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Muthiga",
+                            "lat": -1.2496303,
+                            "lng": 36.6842092,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Rungiri",
+                            "lat": -1.242847,
+                            "lng": 36.6772357,
+                            "osm": "node/8988367482",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Thamanda",
+                            "lat": -1.1897695,
+                            "lng": 36.6427708,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Nderi",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.2438129,
+                    "lng": 36.6646904,
+                    "osm": "node/6350067090",
+                    "place": "town"
+                },
+                {
+                    "name": "Limuru",
+                    "aliases": [
+                        "Limuru Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Tigoni",
+                            "lat": -1.1296902,
+                            "lng": 36.6845836,
+                            "osm": "node/5581708040",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Redhill",
+                            "lat": -1.1688245,
+                            "lng": 36.7067441,
+                            "osm": "node/5493220503",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Ngecha",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Rironi",
+                            "lat": -1.1585509,
+                            "lng": 36.6383429,
+                            "osm": "node/10860416170",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Kamandura",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Ngarariga",
+                            "lat": -1.0956474,
+                            "lng": 36.5784569,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Bibirioni",
+                            "lat": -1.0856492,
+                            "lng": 36.6257951,
+                            "osm": "relation/16075963",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Bibirioni ward"
+                            ]
+                        },
+                        {
+                            "name": "Kabuku",
+                            "lat": -1.1504135,
+                            "lng": 36.6680947,
+                            "osm": "node/6116638315",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Uplands",
+                            "lat": -1.0540023,
+                            "lng": 36.6316573,
+                            "osm": "node/6346889918",
+                            "place": "village"
+                        }
+                    ],
+                    "lat": -1.1158645,
+                    "lng": 36.6393103,
+                    "osm": "way/498395812",
+                    "place": "town"
+                },
+                {
+                    "name": "Lari",
+                    "estates": [
+                        {
+                            "name": "Kijabe",
+                            "lat": -0.9463282,
+                            "lng": 36.5960183,
+                            "osm": "node/1555537725",
+                            "place": "town"
+                        },
+                        {
+                            "name": "Kimende",
+                            "lat": -0.9814881,
+                            "lng": 36.6289384,
+                            "osm": "node/2481156656",
+                            "place": "town"
+                        },
+                        {
+                            "name": "Kagwe",
+                            "lat": -1.004382,
+                            "lng": 36.743916,
+                            "osm": "node/2388536011",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Nyambari",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Kinale",
+                            "lat": -0.8629783,
+                            "lng": 36.6299998,
+                            "osm": "relation/16075953",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Kinale ward"
+                            ]
+                        },
+                        {
+                            "name": "Rukuma",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Githirioni",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -0.9129574,
+                    "lng": 36.6437415,
+                    "osm": "relation/16011347",
+                    "place": "ward"
+                },
+                {
+                    "name": "Githunguri",
+                    "aliases": [
+                        "Githunguri Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Ikinu",
+                            "lat": -1.100422,
+                            "lng": 36.797024,
+                            "osm": "node/2106720435",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Githiga",
+                            "lat": -1.0780944,
+                            "lng": 36.7196729,
+                            "osm": "relation/16075961",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Githiga ward"
+                            ]
+                        },
+                        {
+                            "name": "Ngewa",
+                            "lat": -1.0936174,
+                            "lng": 36.8648738,
+                            "osm": "node/10889325454",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Kanjai",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Komothai",
+                            "lat": -1.0338795,
+                            "lng": 36.8263687,
+                            "osm": "relation/16757336",
+                            "place": "ward"
+                        },
+                        {
+                            "name": "Gathiruini",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.0565221,
+                    "lng": 36.7783493,
+                    "osm": "way/679231779",
+                    "place": "town"
+                },
+                {
+                    "name": "Ruiru",
+                    "aliases": [
+                        "Ruiru Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Membley",
+                            "lat": -1.159854,
+                            "lng": 36.9342698,
+                            "osm": "node/4344463196",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Kimbo",
+                            "aliases": [
+                                "Githurai Kimbo"
+                            ],
+                            "lat": -1.1366963,
+                            "lng": 36.9766383,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Kamakis",
+                            "lat": -1.1697522,
+                            "lng": 36.9700715,
+                            "osm": "approximate/2",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Kihunguro",
+                            "lat": -1.160492,
+                            "lng": 36.9591895,
+                            "osm": "node/8988367480",
+                            "place": "neighbourhood"
+                        },
+                        {
+                            "name": "Gwa Kairu",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Gatong'ora",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Mugutha",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Githurai 45",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Kahawa Sukari",
+                            "lat": -1.1888753,
+                            "lng": 36.9314768,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Kahawa Wendani",
+                            "lat": -1.1963578,
+                            "lng": 36.9257723,
+                            "osm": "node/6249532189",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Tatu City",
+                            "lat": -1.1508144,
+                            "lng": 36.9010616,
+                            "osm": "node/4949979181",
+                            "place": "suburb"
+                        },
+                        {
+                            "name": "Mwihoko",
+                            "lat": -1.2159344,
+                            "lng": 36.9759539,
+                            "osm": "relation/16075995",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Mwihoko ward"
+                            ]
+                        },
+                        {
+                            "name": "Gitambaya",
+                            "lat": -1.1576006,
+                            "lng": 36.9553066,
+                            "osm": "approximate/1",
+                            "place": "approximate"
+                        }
+                    ],
+                    "lat": -1.1472712,
+                    "lng": 36.9604486,
+                    "osm": "node/1847281563",
+                    "place": "town"
+                },
+                {
+                    "name": "Juja",
+                    "aliases": [
+                        "Juja Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Juja Farm",
+                            "lat": -1.166232,
+                            "lng": 37.0895719,
+                            "osm": "node/1460334558",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Highpoint",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Kalimoni",
+                            "lat": -1.131281,
+                            "lng": 37.0541993,
+                            "osm": "relation/9137680",
+                            "place": "farm",
+                            "osm_aliases": [
+                                "Kalimoni Estate"
+                            ]
+                        },
+                        {
+                            "name": "Witeithie",
+                            "lat": -1.0667301,
+                            "lng": 37.034912,
+                            "osm": "relation/16076006",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Witeithie ward"
+                            ]
+                        },
+                        {
+                            "name": "Murera",
+                            "lat": -1.1005765,
+                            "lng": 36.950245,
+                            "osm": "relation/16075992",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Murera ward"
+                            ]
+                        },
+                        {
+                            "name": "Theta",
+                            "lat": -1.1536512,
+                            "lng": 37.0111009,
+                            "osm": "relation/16076001",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Theta ward"
+                            ]
+                        },
+                        {
+                            "name": "Matangi",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        }
+                    ],
+                    "lat": -1.1014905,
+                    "lng": 37.0159462,
+                    "osm": "way/363925777",
+                    "place": "town"
+                },
+                {
+                    "name": "Thika",
+                    "aliases": [
+                        "Thika Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Makongeni",
+                            "lat": -1.0588673,
+                            "lng": 37.1076181,
+                            "osm": "way/294007668",
+                            "place": "residential",
+                            "osm_aliases": [
+                                "Makongeni Estate"
+                            ]
+                        },
+                        {
+                            "name": "Landless",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Kiganjo",
+                            "unresolved": "'Kiganjo ward' is 33.1 km from its parent area"
+                        },
+                        {
+                            "name": "Kamenu",
+                            "lat": -1.0797177,
+                            "lng": 37.132431,
+                            "osm": "relation/16076008",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Kamenu ward"
+                            ]
+                        },
+                        {
+                            "name": "Biafra",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Majengo",
+                            "slug": "majengo-thika",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Ngoingwa",
+                            "lat": -1.0402592,
+                            "lng": 37.0438689,
+                            "osm": "approximate/2",
+                            "place": "approximate"
+                        },
+                        {
+                            "name": "Section 9",
+                            "aliases": [
+                                "Section Nine"
+                            ],
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Madaraka",
+                            "slug": "madaraka-thika",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Gatuanyaga",
+                            "lat": -1.0776885,
+                            "lng": 37.2028445,
+                            "osm": "relation/16076010",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Gatuanyaga ward"
+                            ]
+                        },
+                        {
+                            "name": "Ngoliba",
+                            "unresolved": "'Ngoliba ward' is 25.1 km from its parent area"
+                        },
+                        {
+                            "name": "Munyu",
+                            "lat": -1.1139183,
+                            "lng": 37.169449,
+                            "osm": "node/5231271731",
+                            "place": "town"
+                        }
+                    ],
+                    "lat": -1.036648,
+                    "lng": 37.077523,
+                    "osm": "node/1141424596",
+                    "place": "town"
+                },
+                {
+                    "name": "Gatundu",
+                    "aliases": [
+                        "Gatundu Town"
+                    ],
+                    "estates": [
+                        {
+                            "name": "Mang'u",
+                            "lat": -0.9896561,
+                            "lng": 36.9601155,
+                            "osm": "relation/16076003",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Mang'u ward"
+                            ]
+                        },
+                        {
+                            "name": "Kamwangi",
+                            "lat": -0.958582,
+                            "lng": 36.900248,
+                            "osm": "node/1416029875",
+                            "place": "village"
+                        },
+                        {
+                            "name": "Githobokoni",
+                            "unresolved": "'Githobokoni ward' is 22.9 km from its parent area"
+                        },
+                        {
+                            "name": "Ngenda",
+                            "lat": -1.0139085,
+                            "lng": 36.9112955,
+                            "osm": "relation/16075991",
+                            "place": "ward",
+                            "osm_aliases": [
+                                "Ngenda ward"
+                            ]
+                        },
+                        {
+                            "name": "Kairi",
+                            "unresolved": "no OpenStreetMap place with this name"
+                        },
+                        {
+                            "name": "Ndarugu",
+                            "lat": -1.1077827,
+                            "lng": 37.0502003,
+                            "osm": "node/9265557579",
+                            "place": "village"
+                        }
+                    ],
+                    "lat": -1.015585,
+                    "lng": 36.905811,
+                    "osm": "node/1136529973",
+                    "place": "town"
+                }
+            ]
+        }
+    ]
+}

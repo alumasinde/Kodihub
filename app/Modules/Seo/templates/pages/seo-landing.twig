@@ -1,0 +1,93 @@
+{% extends 'base.twig' %}
+
+{% set nav_active = 'properties' %}
+
+{% block head %}
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.js" as="script">
+<link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
+{% endblock %}
+
+{% block body %}
+<main class="page">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <h1>{{ type.heading(area) }}</h1>
+    {% if page_info and page_info.liveCount > 0 %}
+        <p class="muted">
+            {{ page_info.liveCount }} verified {{ type.plural|lower }},
+            {% if page_info.minRent %}KSh {{ page_info.minRent|number_format(0, '.', ',') }}–{{ page_info.maxRent|number_format(0, '.', ',') }} a month,{% endif %}
+            confirmed in the last 7 days.
+        </p>
+    {% endif %}
+
+    {% if listings is empty %}
+        <div class="card u-pad-lg u-center">
+            <h3 class="card__title">Nothing live in {{ area.name }} right now</h3>
+            <p class="muted">Vacancies here move fast, check back, or look nearby:</p>
+            {% if nearby|length %}
+                <div class="chips">
+                    {% for n in nearby %}
+                        <a class="chip" href="{{ n.url }}">{{ n.label }}</a>
+                    {% endfor %}
+                </div>
+            {% endif %}
+            <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse the map</a>
+        </div>
+    {% else %}
+        <div class="u-stack">
+            {% for listing in listings %}
+                {% include 'components/listing-card.twig' with { listing: listing, now: now } only %}
+            {% endfor %}
+        </div>
+
+        {% if page > 1 or has_more %}
+            <nav class="u-row u-mt-4" aria-label="Pages">
+                {% if page > 1 %}
+                    <a class="btn btn--ghost btn--sm" href="{{ path }}{{ page > 2 ? '?page=' ~ (page - 1) : '' }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
+                {% endif %}
+                {% if has_more %}
+                    <a class="btn btn--ghost btn--sm u-ml-auto" href="{{ path }}?page={{ page + 1 }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+
+        <aside class="home-map u-mt-4" aria-label="Map of these listings">
+            <div id="home-map" class="home-map__map js-mini-map" data-center="{{ map_center }}" data-tile="{{ tile_url }}" data-pins="pins-data" role="img" aria-label="Map of these listings"></div>
+            <a class="btn btn--sm home-map__open" href="/map">{% include 'components/icon.twig' with { name: 'external-link' } only %} Open in Map</a>
+        </aside>
+    {% endif %}
+
+    {% if page_info and page_info.liveCount > 0 and listings|length %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">{{ type.plural }} in {{ area.name }} · the numbers</h2>
+            <ul class="fact-list">
+                <li>{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ page_info.liveCount }} verified listing{{ page_info.liveCount == 1 ? '' : 's' }} right now</li>
+                {% if page_info.minRent %}
+                    <li>{% include 'components/icon.twig' with { name: 'banknote' } only %} Cheapest from KSh {{ page_info.minRent|number_format(0, '.', ',') }}, up to KSh {{ page_info.maxRent|number_format(0, '.', ',') }}</li>
+                {% endif %}
+                <li>{% include 'components/icon.twig' with { name: 'shield' } only %} Every listing confirmed within the last 7 days</li>
+            </ul>
+        </section>
+    {% endif %}
+
+    {% if area.guide %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">About {{ area.name }}</h2>
+            <p>{{ area.guide }}</p>
+        </section>
+    {% endif %}
+
+    {% if related|length %}
+        <section class="u-mt-4">
+            <h2>More in {{ area.name }} and nearby</h2>
+            <div class="chips">
+                {% for r in related %}
+                    <a class="chip" href="{{ r.url }}">{{ r.label }}</a>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+</main>
+
+<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
+{% endblock %}

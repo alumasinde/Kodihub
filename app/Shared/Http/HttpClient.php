@@ -14,4 +14,12 @@ interface HttpClient
      * @throws HttpClientError on network failure or timeout (never on a 4xx/5xx status)
      */
     public function postForm(string $url, array $form, array $headers = []): HttpResponse;
+
+    /**
+     * @param array<string, string> $query   Appended as a URL-encoded query string.
+     * @param array<string, string> $headers
+     *
+     * @throws HttpClientError on network failure or timeout (never on a 4xx/5xx status)
+     */
+    public function get(string $url, array $query = [], array $headers = []): HttpResponse;
 }

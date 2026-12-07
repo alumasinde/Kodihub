@@ -1,0 +1,336 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tests\Integration;
+
+use App\Core\Http\HttpException;
+use App\Modules\Accounts\User;
+use App\Modules\Accounts\UserRepository;
+use App\Modules\Buildings\Building;
+use App\Modules\Buildings\BuildingData;
+use App\Modules\Buildings\BuildingRepository;
+use App\Modules\Buildings\BuildingService;
+use App\Modules\Listings\Listing;
+use App\Modules\Listings\ListingData;
+use App\Modules\Listings\ListingFilter;
+use App\Modules\Listings\ListingRepository;
+use App\Modules\Listings\ListingService;
+use App\Modules\Seo\AreaRepository;
+use App\Shared\Audit\AuditActor;
+use App\Shared\Lookups\LookupTable;
+use App\Shared\Storage\Uploads\UploadRepository;
+use App\Shared\Support\FrozenClock;
+use App\Shared\Support\Geo\BoundingBox;
+use App\Shared\Support\Geo\GeoPoint;
+use App\Shared\Support\Geo\SpatialSql;
+use App\Shared\Support\Phone;
+use App\Shared\Support\PublicId;
+use App\Shared\Support\Time;
+use PDO;
+
+/** Listings: the computed-live rule, bbox, move-in cost, ownership, leads/reports. */
+final class ListingsDatabaseTest extends DatabaseTestCase
+{
+    use SharedServices;
+
+    private FrozenClock $clock;
+    private UserRepository $users;
+    private BuildingRepository $buildings;
+    private ListingRepository $listings;
+
+    /** @var list<string> */
+    private array $usedPhones = [];
+    /** @var list<int> */
+    private array $buildingIds = [];
+    /** @var list<int> */
+    private array $listingIds = [];
+
+    protected function setUp(): void
+    {
+        $this->clock = new FrozenClock('2026-12-07 09:00:00');
+        $db = $this->db();
+        $this->users = new UserRepository($db, $this->lookups($db));
+        $this->buildings = new BuildingRepository($db, SpatialSql::detect($db));
+        $this->listings = new ListingRepository($db, SpatialSql::detect($db), $this->lookups($db));
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->listingIds !== []) {
+            $ids = implode(',', $this->listingIds);
+            $this->db()->exec("DELETE FROM lead_events WHERE listing_id IN ({$ids})");
+            $this->db()->exec("DELETE FROM reports WHERE listing_id IN ({$ids})");
+            $this->db()->exec("DELETE FROM listing_photos WHERE listing_id IN ({$ids})");
+            $this->db()->exec("DELETE FROM listings WHERE id IN ({$ids})");
+        }
+        if ($this->buildingIds !== []) {
+            $ids = implode(',', $this->buildingIds);
+            $this->db()->exec("DELETE FROM building_fibre_providers WHERE building_id IN ({$ids})");
+            $this->db()->exec("DELETE FROM buildings WHERE id IN ({$ids})");
+        }
+        foreach ($this->usedPhones as $phone) {
+            $this->db()->prepare(
+                'DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.phone_e164 = :p'
+            )->execute(['p' => $phone]);
+            $this->db()->prepare('DELETE FROM users WHERE phone_e164 = :p')->execute(['p' => $phone]);
+        }
+    }
+
+    private function caretaker(?string $role = 'caretaker'): User
+    {
+        $phone = self::freshPhone();
+        $this->usedPhones[] = $phone;
+        $user = $this->users->create(
+            (new PublicId($this->clock))->generate(),
+            'Test',
+            'Caretaker',
+            Phone::parse($phone),
+            null,
+            $this->clock->now(),
+        );
+        if ($role !== null) {
+            $this->users->addRole($user->id, $role);
+        }
+
+        return $this->users->findByPhone(Phone::parse($phone)) ?? $user;
+    }
+
+    private function building(User $owner): Building
+    {
+        $data = BuildingData::fromInput([
+            'name' => 'Ruaka Heights',
+            'lat' => '-1.2009',
+            'lng' => '36.7820',
+            'area' => 'ruaka',
+        ], $this->lookups($this->db()), new AreaRepository($this->db()));
+
+        $service = new BuildingService(
+            $this->buildings,
+            $this->queue($this->db(), $this->clock),
+            new PublicId($this->clock),
+            $this->audit($this->db(), $this->clock),
+            $this->clock,
+        );
+        $building = $service->create($owner, $data, new AuditActor($owner->id, null, 'test'));
+        $this->buildingIds[] = $building->id;
+
+        return $building;
+    }
+
+    /** @param array<string, mixed> $over */
+    private function input(array $over = []): ListingData
+    {
+        return ListingData::fromInput($over + [
+            'category' => '1br',
+            'rent' => '18000',
+            'deposit_months' => '1',
+            'water_deposit' => '1500',
+            'power_deposit' => '2000',
+            'agent_fee' => '0',
+            'viewing_fee' => '0',
+            'floor' => '3rd',
+        ], $this->lookups($this->db()));
+    }
+
+    private function service(): ListingService
+    {
+        return new ListingService(
+            $this->listings,
+            new UploadRepository($this->db(), $this->lookups($this->db())),
+            $this->lookups($this->db()),
+            new PublicId($this->clock),
+            $this->audit($this->db(), $this->clock),
+            $this->clock,
+        );
+    }
+
+    private function track(Listing $l): Listing
+    {
+        $this->listingIds[] = $l->id;
+
+        return $l;
+    }
+
+    public function testCaretakerPostWaitsForReview(): void
+    {
+        $owner = $this->caretaker();
+        $listing = $this->track($this->service()->create($owner, $this->building($owner), $this->input(), new AuditActor($owner->id, null, 'test')));
+
+        $this->assertSame('pending_review', $listing->statusCode);
+        $this->assertFalse($listing->isLive($this->clock->now()));
+        $this->assertNull($listing->fieldVerifiedAt);
+
+        // rent * (1 + deposit) + water + power + agent
+        $this->assertSame(18000 * 2 + 1500 + 2000, $listing->moveInCost());
+
+        $count = $this->db()->prepare("SELECT COUNT(*) FROM audit_logs WHERE action = 'listing.created' AND entity_id = :id");
+        $count->execute(['id' => $listing->publicId]);
+        $this->assertSame(1, (int) $count->fetchColumn());
+    }
+
+    public function testFieldVerifiedPostGoesLive(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $listing = $this->track($this->service()->create($agent, $this->building($agent), $this->input(), new AuditActor($agent->id, null, 'test')));
+
+        $this->assertSame('active', $listing->statusCode);
+        $this->assertTrue($listing->isLive($this->clock->now()));
+        $this->assertNotNull($listing->fieldVerifiedAt);
+        $this->assertNotNull($listing->lastVerifiedAt);
+    }
+
+    public function testAnotherCaretakerCannotListInTheBuilding(): void
+    {
+        $owner = $this->caretaker();
+        $other = $this->caretaker();
+        $building = $this->building($owner);
+
+        try {
+            $this->service()->create($other, $building, $this->input(), new AuditActor($other->id, null, 'test'));
+            $this->fail('listed in a foreign building');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->status());
+        }
+    }
+
+    public function testLiveQueryHonoursStatusFreshnessAndBox(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $building = $this->building($agent);
+        $live = $this->track($this->service()->create($agent, $building, $this->input(), new AuditActor($agent->id, null, 'test')));
+
+        $box = BoundingBox::around($building->location, 2000);
+        $cutoff = $this->clock->now()->modify('-' . Listing::LIVE_DAYS . ' days');
+
+        $found = $this->listings->live(new ListingFilter($box), $cutoff);
+        $this->assertContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $found));
+
+        // Verified too long ago -> off the map even while status stays 'active'.
+        $this->listings->markVerified($live->id, $this->clock->now()->modify('-8 days'));
+        $this->assertNotContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($box), $cutoff)));
+
+        // Back in the window -> back on the map (the late renewal case).
+        $this->listings->markVerified($live->id, $this->clock->now());
+        $this->assertContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($box), $cutoff)));
+
+        // Not active -> off the map.
+        $this->listings->setStatus($live->id, 'taken', $agent->id, $this->clock->now());
+        $this->assertNotContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($box), $cutoff)));
+
+        // Outside the viewport -> not returned.
+        $far = BoundingBox::around(new GeoPoint(-0.1, 36.9), 1000);
+        $this->assertNotContains($live->publicId, array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($far), $cutoff)));
+    }
+
+    public function testDeletedListingsAndSuspendedCaretakersAreNotLive(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $building = $this->building($agent);
+        $live = $this->track($this->service()->create($agent, $building, $this->input(), new AuditActor($agent->id, null, 'test')));
+        $box = BoundingBox::around($building->location, 2000);
+        $cutoff = $this->clock->now()->modify('-' . Listing::LIVE_DAYS . ' days');
+        $ids = fn (): array => array_map(static fn (Listing $l): string => $l->publicId, $this->listings->live(new ListingFilter($box), $cutoff));
+
+        $this->assertContains($live->publicId, $ids());
+
+        // A suspended caretaker's vacancies leave the map at once, status untouched.
+        $this->db()->prepare('UPDATE users SET suspended_at = :now WHERE id = :id')->execute(['now' => '2026-12-07 09:00:00', 'id' => $agent->id]);
+        $this->assertNotContains($live->publicId, $ids());
+        $this->db()->prepare('UPDATE users SET suspended_at = NULL WHERE id = :id')->execute(['id' => $agent->id]);
+        $this->assertContains($live->publicId, $ids());
+
+        // Soft-deleted -> gone.
+        $this->db()->prepare('UPDATE listings SET deleted_at = :now WHERE id = :id')->execute(['now' => '2026-12-07 09:00:00', 'id' => $live->id]);
+        $this->assertNotContains($live->publicId, $ids());
+    }
+
+    public function testCardsCarryTheirCoverPhotoFromOneQuery(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $listing = $this->track($this->service()->create($agent, $this->building($agent), $this->input(), new AuditActor($agent->id, null, 'test')));
+        $driver = $this->lookups($this->db())->id(LookupTable::STORAGE_DRIVERS, 'local');
+        $second = 'photos/' . (new PublicId($this->clock))->generate() . '.webp';
+        $cover = 'photos/' . (new PublicId($this->clock))->generate() . '.webp';
+        $this->listings->addPhoto($listing->id, $driver, $second, 960, 640, 1000, null, null, null, 1, $this->clock->now());
+        $this->listings->addPhoto($listing->id, $driver, $cover, 960, 640, 1000, null, null, null, 0, $this->clock->now());
+
+        $found = array_values(array_filter(
+            $this->listings->live(new ListingFilter(BoundingBox::around($listing->location, 2000)), $this->clock->now()->modify('-7 days')),
+            static fn (Listing $l): bool => $l->id === $listing->id,
+        ));
+
+        $this->assertCount(1, $found);
+        $this->assertSame($cover, $found[0]->firstPhoto());
+        $this->assertSame([$cover], $found[0]->photoKeys);
+    }
+
+    public function testFilters(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $building = $this->building($agent);
+        $direct = $this->track($this->service()->create($agent, $building, $this->input(), new AuditActor($agent->id, null, 'test')));
+        $agented = $this->track($this->service()->create($agent, $building, $this->input(['agent_fee' => '3000', 'viewing_fee' => '500']), new AuditActor($agent->id, null, 'test')));
+        $box = BoundingBox::around($building->location, 2000);
+        $cutoff = $this->clock->now()->modify('-' . Listing::LIVE_DAYS . ' days');
+        $ids = static fn (array $ls): array => array_map(static fn (Listing $l): string => $l->publicId, $ls);
+
+        $this->assertContains($direct->publicId, $ids($this->listings->live(new ListingFilter($box, directOnly: true), $cutoff)));
+        $this->assertNotContains($agented->publicId, $ids($this->listings->live(new ListingFilter($box, directOnly: true), $cutoff)));
+
+        $this->assertContains($direct->publicId, $ids($this->listings->live(new ListingFilter($box, freeViewingOnly: true), $cutoff)));
+        $this->assertNotContains($agented->publicId, $ids($this->listings->live(new ListingFilter($box, freeViewingOnly: true), $cutoff)));
+
+        // move-in cap: direct = 39,500, agented = 42,500
+        $capped = $this->listings->live(new ListingFilter($box, maxMoveIn: 40000), $cutoff);
+        $this->assertContains($direct->publicId, $ids($capped));
+        $this->assertNotContains($agented->publicId, $ids($capped));
+
+        $this->assertNotContains($direct->publicId, $ids($this->listings->live(new ListingFilter($box, kind: 'business-premises'), $cutoff)));
+        $this->assertNotContains($direct->publicId, $ids($this->listings->live(new ListingFilter($box, category: 'shop'), $cutoff)));
+    }
+
+    public function testListingDataRejectsBadInput(): void
+    {
+        foreach ([
+            'bad category' => ['category' => 'penthouse'],
+            'low rent' => ['rent' => '500'],
+            'rent text' => ['rent' => 'cheap'],
+            'deposit over 6' => ['deposit_months' => '9'],
+        ] as $name => $over) {
+            try {
+                $this->input($over);
+                $this->fail("accepted {$name}");
+            } catch (HttpException $e) {
+                $this->assertSame(400, $e->status(), $name);
+            }
+        }
+
+        // Anti-fraud: phones and links stay out of descriptions.
+        foreach (['Call 0712 345 678', 'see https://wa.me/2547', 'text +254712345678'] as $text) {
+            try {
+                $this->input(['description' => $text]);
+                $this->fail("accepted contact info: {$text}");
+            } catch (HttpException $e) {
+                $this->assertSame(400, $e->status(), $text);
+            }
+        }
+    }
+
+    public function testRevealAndReportAreLogged(): void
+    {
+        $agent = $this->caretaker('field_agent');
+        $listing = $this->track($this->service()->create($agent, $this->building($agent), $this->input(), new AuditActor($agent->id, null, 'test')));
+        $hash = str_repeat('ab', 32);
+
+        $this->listings->recordLead($listing->id, 'call', $hash, $this->clock->now());
+        $this->listings->recordReport($listing->id, 'taken', $hash, 'unit is occupied', $this->clock->now());
+
+        $leads = self::scalar($this->db(), 'SELECT COUNT(*) FROM lead_events WHERE listing_id = ' . $listing->id);
+        $reports = self::scalar($this->db(), 'SELECT COUNT(*) FROM reports WHERE listing_id = ' . $listing->id);
+        $this->assertSame(1, (int) $leads);
+        $this->assertSame(1, (int) $reports);
+
+        $this->assertSame($agent->phone->e164(), $this->listings->caretakerPhone($listing));
+    }
+}

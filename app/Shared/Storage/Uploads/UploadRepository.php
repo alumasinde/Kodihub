@@ -122,6 +122,13 @@ final class UploadRepository
         return $this->transition($id, ['pending', 'uploaded', 'processing'], 'failed', ['failed_reason' => mb_substr($reason, 0, 255)]);
     }
 
+    /** The result was copied into listing_photos; the upload row itself is kept for pruning. */
+    public function markAttached(int $id, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare('UPDATE upload_sessions SET attached_at = :now WHERE id = :id')
+            ->execute(['now' => Time::toDb($now), 'id' => $id]);
+    }
+
     /**
      * Rows whose files should go: never finished and past expiry + grace, failed, or
      * processed but never attached to a listing within $unattachedBefore.

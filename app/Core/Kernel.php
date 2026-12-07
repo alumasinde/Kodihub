@@ -153,7 +153,7 @@ final class Kernel
 
         if ($route[0] === Dispatcher::METHOD_NOT_ALLOWED) {
             return $this->renderError(405)
-                ->withHeader('Allow', implode(', ', (array) $route[1]));
+                ->withHeader('Allow', implode(', ', array_unique((array) $route[1])));
         }
 
         return $this->renderError(404);

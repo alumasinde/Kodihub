@@ -1,0 +1,14 @@
+{# Reveal result: the caretaker's number, swapped into the contact bar. #}
+{% if phone %}
+    {% if channel == 'whatsapp' %}
+        <a class="btn" href="https://wa.me/{{ phone|trim('+') }}" target="_blank" rel="noopener">
+            {% include 'components/icon.twig' with { name: 'whatsapp' } only %} {{ phone }}
+        </a>
+    {% else %}
+        <a class="btn" href="tel:{{ phone }}">
+            {% include 'components/icon.twig' with { name: 'phone' } only %} {{ phone }}
+        </a>
+    {% endif %}
+{% else %}
+    <span class="muted">The caretaker's number is not available, try WhatsApp instead.</span>
+{% endif %}

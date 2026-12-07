@@ -8,6 +8,7 @@ use App\Core\Kernel;
 use App\Core\Migrator;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Lookups\LookupService;
+use App\Shared\Lookups\LookupTable;
 use App\Shared\Notifications\NotificationService;
 use App\Shared\Notifications\Recipient;
 use App\Shared\Storage\StorageManager;
@@ -49,6 +50,11 @@ $commands = [
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
     'seo:check'        => 'Check config/seo.php against the category and kind lookups',
+    'seo:refresh'      => 'Recount live listings per type + area, apply the index gate, rebuild sitemap.xml',
+    'areas:check'      => 'Check database/data/areas.json (slugs, aliases, names)',
+    'areas:geocode'    => 'Fill area centres from OpenStreetMap (Nominatim, 1 req/s) [--retry: misses again] [--refresh: all] [--only=slug]',
+    'areas:seed'       => 'Write database/seeds/020_areas.sql from the area catalog (then run seed)',
+    'demo:seed'        => 'Dev only: demo caretakers, buildings and listings with photos [--count=140] [--reset] [--no-photos]',
 ];
 
 /** @var string $command */
@@ -70,6 +76,11 @@ $exit = match (true) {
     $command === 'storage:move' => cmd_storage_move($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')),
     $command === 'uploads:prune' => cmd_uploads_prune($kernel),
     $command === 'seo:check' => cmd_seo_check($kernel),
+    $command === 'seo:refresh' => cmd_seo_refresh($kernel),
+    $command === 'areas:check' => cmd_areas_check($kernel),
+    $command === 'areas:geocode' => cmd_areas_geocode($kernel, array_slice($argv, 2)),
+    $command === 'areas:seed' => cmd_areas_seed($kernel),
+    $command === 'demo:seed' => cmd_demo_seed($kernel, array_slice($argv, 2)),
     $command === 'notify:test' => cmd_notify_test($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? 'test')),
     $command === 'user:create' => cmd_user_create($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
@@ -450,13 +461,16 @@ function cmd_uploads_prune(Kernel $kernel): int
 
 /**
  * Copies each processed photo, points its row at the new driver, then deletes the old copy.
- * Safe to stop and re-run. Listings (M11) extend this to listing_photos.
+ * Safe to stop and re-run. Drains both upload_sessions results and attached listing_photos.
  */
 function cmd_storage_move(Kernel $kernel, string $from, string $to): int
 {
     $manager = $kernel->container()->get('storage.manager');
     $repo = $kernel->container()->get('uploads.repository');
+    $listings = $kernel->container()->get('listings.repository');
+    $lookups = $kernel->container()->get('lookups');
     assert($manager instanceof StorageManager && $repo instanceof UploadRepository);
+    assert($listings instanceof App\Modules\Listings\ListingRepository && $lookups instanceof LookupService);
 
     if ($from === $to || !in_array($from, $manager->codes(), true) || !in_array($to, $manager->codes(), true)) {
         fwrite(STDERR, 'Usage: storage:move <from> <to>, drivers: ' . implode(', ', $manager->codes()) . "\n");
@@ -483,7 +497,23 @@ function cmd_storage_move(Kernel $kernel, string $from, string $to): int
             $moved++;
         }
     }
-    echo "Moved {$moved} photo(s) from {$from} to {$to}.\n";
+
+    // Attached photos live in listing_photos, which stores its own driver id.
+    $fromDriver = $lookups->id(LookupTable::STORAGE_DRIVERS, $from);
+    $toDriver = $lookups->id(LookupTable::STORAGE_DRIVERS, $to);
+    $photos = 0;
+    while (($batch = $listings->photosOnDriver($fromDriver, 200)) !== []) {
+        foreach ($batch as $photo) {
+            $key = $photo['storage_key'];
+            if ($source->has($key)) {
+                $target->put($key, $source->get($key), 'image/webp');
+            }
+            $listings->setPhotoDriver($photo['id'], $toDriver);
+            $source->delete($key);
+            $photos++;
+        }
+    }
+    echo "Moved {$moved} upload(s) and {$photos} listing photo(s) from {$from} to {$to}.\n";
 
     return 0;
 }
@@ -508,6 +538,191 @@ function cmd_seo_check(Kernel $kernel): int
     }
     echo "SEO vocabulary OK.
 ";
+
+    return 0;
+}
+
+function area_catalog(Kernel $kernel): App\Modules\Seo\Catalog\AreaCatalog
+{
+    return App\Modules\Seo\Catalog\AreaCatalog::load($kernel->config()->string('seo.areas.catalog'));
+}
+
+/** Hourly cron (design §15): recount live listings, apply the index gate, rebuild the sitemap. */
+function cmd_seo_refresh(Kernel $kernel): int
+{
+    $c = $kernel->container();
+    $refresh = $c->get('seo.refresh');
+    $sitemap = $c->get('seo.sitemap');
+    assert($refresh instanceof App\Modules\Seo\SeoRefresh && $sitemap instanceof App\Modules\Seo\Sitemap);
+
+    $clock = $c->get('clock');
+    assert($clock instanceof Clock);
+    $now = $clock->now();
+
+    $written = $refresh->run($now);
+    $file = $kernel->basePath() . '/var/cache/sitemap.xml';
+    $urls = $sitemap->build(rtrim($kernel->config()->string('app.url'), '/'), $now, $file);
+    echo "seo_pages refreshed ({$written} pairs); sitemap.xml rebuilt ({$urls} urls).\n";
+
+    return 0;
+}
+
+/** Exit 1 on slug clashes, alias clashes or unsafe names; lists estates still without a centre. */
+function cmd_areas_check(Kernel $kernel): int
+{
+    $catalog = area_catalog($kernel);
+    $problems = $catalog->problems();
+    foreach ($problems as $problem) {
+        fwrite(STDERR, "  {$problem}\n");
+    }
+
+    $counts = [];
+    $missing = 0;
+    foreach ($catalog->entries() as $entry) {
+        $counts[$entry->level] = ($counts[$entry->level] ?? 0) + 1;
+        if ($entry->level !== 'county' && $entry->centre === null) {
+            $missing++;
+            echo "  no centre: {$entry->slug}" . ($entry->unresolved !== null ? " ({$entry->unresolved})" : '') . "\n";
+        }
+    }
+    echo sprintf("%d counties, %d areas, %d estates; %d without a centre.\n", $counts['county'] ?? 0, $counts['town'] ?? 0, $counts['estate'] ?? 0, $missing);
+
+    return $problems === [] ? 0 : 1;
+}
+
+/** @param list<string> $args */
+function cmd_areas_geocode(Kernel $kernel, array $args): int
+{
+    $catalog = area_catalog($kernel);
+    if ($catalog->problems() !== []) {
+        fwrite(STDERR, "Fix the catalog first: php bin/console areas:check\n");
+
+        return 1;
+    }
+
+    $refresh = in_array('--refresh', $args, true);
+    $retry = $refresh || in_array('--retry', $args, true);
+    $only = null;
+    foreach ($args as $arg) {
+        if (str_starts_with($arg, '--only=')) {
+            $only = substr($arg, 7);
+        }
+    }
+
+    $config = $kernel->config();
+    $http = $kernel->container()->get('http.client');
+    assert($http instanceof App\Shared\Http\HttpClient);
+    $geocoder = new App\Modules\Seo\Catalog\NominatimGeocoder(
+        $http,
+        $config->string('seo.areas.nominatim.endpoint'),
+        $config->string('seo.areas.nominatim.user_agent'),
+        $config->int('seo.areas.nominatim.delay_ms', 1100),
+    );
+    $maxKm = (float) $config->int('seo.areas.max_estate_km', 20);
+
+    // Parents are geocoded first (entries() lists them first), so estates can be checked against them.
+    $centres = [];
+    $found = $failed = 0;
+    foreach ($catalog->entries() as $entry) {
+        if ($entry->centre !== null) {
+            $centres[$entry->slug] = $entry->centre;
+        }
+        // Counties need no centre; 'manual' centres were set by a person and are never overwritten.
+        if ($entry->level === 'county' || $entry->placeType === 'manual' || ($only !== null && $entry->slug !== $only)
+            || ($entry->centre !== null && !$refresh) || ($entry->unresolved !== null && !$retry)) {
+            continue;
+        }
+
+        $result = $geocoder->find($entry, $entry->parentSlug !== null ? ($centres[$entry->parentSlug] ?? null) : null, $maxKm);
+        $catalog->record($entry, $result);
+        if ($result instanceof App\Modules\Seo\Catalog\GeoMatch) {
+            $centres[$entry->slug] = $result->centre;
+            $found++;
+            echo sprintf("  %-22s %.5f, %.5f  %s %s\n", $entry->slug, $result->centre->lat, $result->centre->lng, $result->placeType, $result->osmRef);
+        } else {
+            $failed++;
+            echo "  {$entry->slug}: {$result}\n";
+        }
+        $catalog->save(); // after each hit, so an interrupted run keeps its progress
+    }
+    echo "Placed {$found}, not placed {$failed}. Review the file, then run areas:seed.\n";
+
+    return 0;
+}
+
+function cmd_areas_seed(Kernel $kernel): int
+{
+    $catalog = area_catalog($kernel);
+    $problems = $catalog->problems();
+    if ($problems !== []) {
+        fwrite(STDERR, implode("\n", $problems) . "\nFix the catalog first: php bin/console areas:check\n");
+
+        return 1;
+    }
+
+    $config = $kernel->config();
+    /** @var array<string, int> $byPlace */
+    $byPlace = (array) $config->get('seo.areas.radius_by_place', []);
+    /** @var array<string, int> $byLevel */
+    $byLevel = (array) $config->get('seo.areas.radius_by_level', []);
+    $sql = (new App\Modules\Seo\Catalog\AreaSeedWriter($byPlace, $byLevel))->sql($catalog->entries());
+
+    $file = $config->string('seo.areas.seed');
+    if (file_put_contents($file, $sql, LOCK_EX) === false) {
+        fwrite(STDERR, "Cannot write {$file}.\n");
+
+        return 1;
+    }
+    echo 'Wrote ' . basename($file) . ". Run `php bin/console seed` to load it.\n";
+
+    return 0;
+}
+
+/** @param list<string> $args */
+function cmd_demo_seed(Kernel $kernel, array $args): int
+{
+    // Demo rows must never reach a real database: refuse anything but local/dev/testing.
+    $env = $kernel->config()->string('app.env');
+    if (!in_array($env, ['local', 'development', 'dev', 'testing'], true)) {
+        fwrite(STDERR, "demo:seed refuses to run when APP_ENV={$env}.\n");
+
+        return 1;
+    }
+
+    $count = (int) (option($args, 'count') ?? '140');
+    $c = $kernel->container();
+    $db = $c->get('db');
+    $storage = $c->get('storage');
+    $lookups = $c->get('lookups');
+    $clock = $c->get('clock');
+    assert($db instanceof PDO && $storage instanceof App\Shared\Storage\Storage && $lookups instanceof LookupService && $clock instanceof Clock);
+    $areas = $c->get('seo.areas');
+    $spatial = $c->get('spatial');
+    $publicIds = $c->get('public_id');
+    assert($areas instanceof App\Modules\Seo\AreaRepository && $spatial instanceof App\Shared\Support\Geo\SpatialSql && $publicIds instanceof App\Shared\Support\PublicId);
+
+    $seeder = new App\Shared\Demo\DemoSeeder(
+        $db, $spatial, $publicIds, $lookups, $areas, $storage,
+        $lookups->id(LookupTable::STORAGE_DRIVERS, $storage->driver()),
+    );
+
+    if (in_array('--reset', $args, true)) {
+        $gone = $seeder->reset();
+        echo "Removed demo data: {$gone['users']} users, {$gone['buildings']} buildings, {$gone['listings']} listings, {$gone['photos']} photos.\n";
+    }
+    if ($count < 1) {
+        return 0;
+    }
+
+    try {
+        $made = $seeder->seed($count, $clock->now(), !in_array('--no-photos', $args, true));
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'demo:seed failed: ' . $e->getMessage() . "\n");
+
+        return 1;
+    }
+    echo "Seeded {$made['listings']} listings in {$made['buildings']} buildings across {$made['areas']} areas"
+        . " ({$made['users']} caretakers, {$made['photos']} photos). Run seo:refresh next.\n";
 
     return 0;
 }

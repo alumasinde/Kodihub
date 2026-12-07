@@ -1,0 +1,61 @@
+{% extends 'base.twig' %}
+
+{% block title %}My listings · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head u-flush-head">
+        <h2>{% include 'components/icon.twig' with { name: 'home' } only %} My listings</h2>
+        <a class="btn btn--sm u-ml-auto" href="/my/listings/new">
+            {% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy
+        </a>
+    </div>
+
+    {% if saved|default('') == 'active' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Your listing is live.' } only %}
+    {% elseif saved|default('') == 'pending_review' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Sent for review, it goes on the map once approved.' } only %}
+    {% endif %}
+
+    {% if listings is empty %}
+        <div class="card u-pad-lg u-center">
+            <h3 class="card__title">No listings yet</h3>
+            <p class="muted">Post a vacant unit, renters in {{ app.launch_area }} will see it on the map.</p>
+            <a class="btn" href="/my/listings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy</a>
+        </div>
+    {% else %}
+        <div class="u-stack">
+            {% for l in listings %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <h3 class="card__title">
+                                <a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a>
+                            </h3>
+                            <p class="card__meta">
+                                {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ l.areaName }}
+                                · <span class="mono">KSh {{ l.rent|number_format(0, '.', ',') }}/mo</span>
+                            </p>
+                            <div class="card__badges">
+                                {% if l.isLive(now) %}
+                                    {% include 'components/badge.twig' with { label: l.verifiedAgo(now), tone: 'verified', icon: 'circle-check' } only %}
+                                {% elseif l.statusCode == 'pending_review' %}
+                                    {% include 'components/badge.twig' with { label: 'In review', tone: 'warn', icon: 'clock' } only %}
+                                {% elseif l.statusCode == 'taken' %}
+                                    {% include 'components/badge.twig' with { label: 'Taken', tone: 'plain', icon: 'check' } only %}
+                                {% else %}
+                                    {% include 'components/badge.twig' with { label: l.statusCode, tone: 'plain', icon: 'clock' } only %}
+                                {% endif %}
+                                {% if l.direct %}{% include 'components/badge.twig' with { label: 'Direct deal', tone: 'ok', icon: 'handshake' } only %}{% endif %}
+                            </div>
+                        </div>
+                        <a class="btn btn--ghost btn--sm" href="{{ l.url }}">
+                            {% include 'components/icon.twig' with { name: 'external-link' } only %} View
+                        </a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

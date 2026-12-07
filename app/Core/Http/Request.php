@@ -11,6 +11,9 @@ final class Request
     /** @var ArrayObject<string, mixed> Middleware-written request state (session, client_ip, csp_nonce). */
     public readonly ArrayObject $attributes;
 
+    /** @var array<string, string> Header names are stored lowercase; header() matches case-insensitively. */
+    public readonly array $headers;
+
     /**
      * @param array<string, string> $query
      * @param array<string, mixed> $body
@@ -25,12 +28,17 @@ final class Request
         public readonly string $path,
         public readonly array $query = [],
         public readonly array $body = [],
-        public readonly array $headers = [],
+        array $headers = [],
         public readonly array $cookies = [],
         public readonly array $server = [],
         ?ArrayObject $attributes = null,
         public readonly array $files = [],
     ) {
+        $normalized = [];
+        foreach ($headers as $name => $value) {
+            $normalized[strtolower($name)] = $value;
+        }
+        $this->headers = $normalized;
         $this->attributes = $attributes ?? new ArrayObject();
     }
 
@@ -39,11 +47,11 @@ final class Request
         $headers = [];
         foreach ($_SERVER as $key => $value) {
             if (str_starts_with($key, 'HTTP_')) {
-                $name = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr($key, 5)))));
+                $name = strtolower(str_replace('_', '-', substr($key, 5)));
                 $headers[$name] = (string) $value;
             }
         }
-        foreach (['CONTENT_TYPE' => 'Content-Type', 'CONTENT_LENGTH' => 'Content-Length'] as $key => $name) {
+        foreach (['CONTENT_TYPE' => 'content-type', 'CONTENT_LENGTH' => 'content-length'] as $key => $name) {
             if (isset($_SERVER[$key])) {
                 $headers[$name] = (string) $_SERVER[$key];
             }
@@ -70,7 +78,7 @@ final class Request
 
     public function header(string $name): ?string
     {
-        return $this->headers[$name] ?? null;
+        return $this->headers[strtolower($name)] ?? null;
     }
 
     public function ip(): string
