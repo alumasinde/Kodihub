@@ -44,13 +44,16 @@ final class ListingRepository
               ORDER BY p.sort_order, p.id LIMIT 1) AS first_photo';
     }
 
-    private const FROM = 'FROM listings l
-        JOIN buildings b ON b.id = l.building_id AND b.deleted_at IS NULL
+    private function from(): string
+    {
+        return 'FROM listings l
+        JOIN buildings b' . $this->spatial->spatialIndexHint() . ' ON b.id = l.building_id AND b.deleted_at IS NULL
         JOIN areas a ON a.id = b.area_id
         JOIN ' . LookupTable::PROPERTY_CATEGORIES . ' c ON c.id = l.category_id
         JOIN ' . LookupTable::PROPERTY_KINDS . ' k ON k.id = c.kind_id
         JOIN ' . LookupTable::LISTING_STATUSES . ' s ON s.id = l.status_id
         LEFT JOIN ' . LookupTable::POWER_TYPES . ' pt ON pt.id = l.power_type_id';
+    }
 
     /** The computed-live condition; $cutoff is bound as :live_cutoff. */
     private static function liveWhere(): string
@@ -103,7 +106,7 @@ final class ListingRepository
         }
 
         $stmt = $this->db()->prepare(
-            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+            'SELECT ' . $this->columns() . ' ' . $this->from() . '
              WHERE ' . implode(' AND ', $where) . '
              ORDER BY l.last_verified_at DESC
              LIMIT ' . max(1, min($limit, 1000))
@@ -124,7 +127,7 @@ final class ListingRepository
         }
 
         $stmt = $this->db()->prepare(
-            'SELECT COUNT(*) ' . self::FROM . ' WHERE ' . implode(' AND ', $where)
+            'SELECT COUNT(*) ' . $this->from() . ' WHERE ' . implode(' AND ', $where)
         );
         $stmt->execute($params);
 
@@ -140,7 +143,7 @@ final class ListingRepository
     public function liveCountsByArea(DateTimeImmutable $cutoff): array
     {
         $stmt = $this->db()->prepare(
-            'SELECT b.area_id, COUNT(*) AS n ' . self::FROM . ' WHERE ' . self::liveWhere() . ' GROUP BY b.area_id'
+            'SELECT b.area_id, COUNT(*) AS n ' . $this->from() . ' WHERE ' . self::liveWhere() . ' GROUP BY b.area_id'
         );
         $stmt->execute(['live_cutoff' => Time::toDb($cutoff)]);
         $out = [];
@@ -170,7 +173,7 @@ final class ListingRepository
             $params['area' . $i] = $id;
         }
         $stmt = $this->db()->prepare(
-            'SELECT c.code, c.label, l.rent, b.caretaker_user_id ' . self::FROM . '
+            'SELECT c.code, c.label, l.rent, b.caretaker_user_id ' . $this->from() . '
              WHERE ' . self::liveWhere() . ' AND b.area_id IN (' . implode(',', $marks) . ')
              LIMIT 5000'
         );
@@ -196,7 +199,7 @@ final class ListingRepository
         $stmt = $this->db()->prepare(
             'SELECT ' . $this->columns() . ', (SELECT MIN(ST_Distance_Sphere(b.location, lp.location))
                 FROM landmark_points lp WHERE lp.landmark_id = :landmark) AS distance_m
-             ' . self::FROM . '
+             ' . $this->from() . '
              WHERE ' . self::liveWhere() . ' AND ' . $this->spatial->within('b.location', ':bbox') . '
              HAVING distance_m <= :radius
              ORDER BY distance_m, l.last_verified_at DESC
@@ -219,7 +222,7 @@ final class ListingRepository
     public function findByPublicId(string $publicId): ?Listing
     {
         $stmt = $this->db()->prepare(
-            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+            'SELECT ' . $this->columns() . ' ' . $this->from() . '
              WHERE l.public_id = :id AND l.deleted_at IS NULL'
         );
         $stmt->execute(['id' => $publicId]);
@@ -232,7 +235,7 @@ final class ListingRepository
     public function forCaretaker(int $userId): array
     {
         $stmt = $this->db()->prepare(
-            'SELECT ' . $this->columns() . ' ' . self::FROM . '
+            'SELECT ' . $this->columns() . ' ' . $this->from() . '
              WHERE b.caretaker_user_id = :uid AND l.deleted_at IS NULL
              ORDER BY l.created_at DESC'
         );
@@ -435,7 +438,7 @@ final class ListingRepository
 
     private function find(int $id): ?Listing
     {
-        $stmt = $this->db()->prepare('SELECT ' . $this->columns() . ' ' . self::FROM . ' WHERE l.id = :id AND l.deleted_at IS NULL');
+        $stmt = $this->db()->prepare('SELECT ' . $this->columns() . ' ' . $this->from() . ' WHERE l.id = :id AND l.deleted_at IS NULL');
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 

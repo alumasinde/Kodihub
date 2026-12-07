@@ -98,6 +98,21 @@ final class SpatialSql
         return "MBRContains({$this->geometryFromText($boxPlaceholder)}, {$column})";
     }
 
+    /**
+     * Index hint for the table alias carrying the spatial column in a joined
+     * query. MariaDB's r-tree scan runs under an internal READ-UNCOMMITTED
+     * transaction; combined with buffered rowid access (rowid filter, join
+     * buffer) on the other tables it aborts the whole statement with error
+     * 1207 "Update locks cannot be acquired during a READ UNCOMMITTED
+     * transaction" (MDEV-26123, unfixed). On MariaDB the join must not pick
+     * the spatial index — the eq_ref PK probe with the MBRContains filter is
+     * the safe plan. MySQL 8 has no such quirk, so the hint stays off.
+     */
+    public function spatialIndexHint(): string
+    {
+        return $this->dialect === self::MARIADB ? ' IGNORE INDEX (sp_location)' : '';
+    }
+
     /** Column attribute for migrations: MySQL needs SRID set to use the spatial index. */
     public function columnSrid(): string
     {

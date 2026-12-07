@@ -19,7 +19,9 @@ use App\Shared\Support\Time;
 /**
  * Route middleware 'auth': resolves the signed-in user, checks the session row
  * (idle timeout + not suspended), touches last_seen_at, and attaches 'user' and
- * 'user_id' request attributes. Anonymous GETs redirect to /login; writes get 401.
+ * 'user_id' request attributes. Anonymous GETs redirect to /login; htmx requests
+ * get HX-Redirect (a 303 inside the XHR would only retarget the swap); other
+ * anonymous writes get 401.
  *
  * Registered a second time as 'auth_optional' ($required = false): public pages that
  * show more to a signed-in owner (a listing preview) get the user when there is one,
@@ -45,13 +47,20 @@ final class AuthMiddleware implements Middleware
             return $next($request);
         }
         if ($user === null) {
-            if (strtoupper($request->method) === 'GET' && !$request->isHtmx()) {
+            $login = '/login';
+            if (strtoupper($request->method) === 'GET') {
                 $target = $request->path;
                 if ($request->query !== []) {
                     $target .= '?' . http_build_query($request->query);
                 }
+                $login .= '?next=' . rawurlencode($target);
+            }
 
-                return Response::redirect('/login?next=' . rawurlencode($target));
+            if ($request->isHtmx()) {
+                return Response::noContent()->withHeader('HX-Redirect', $login);
+            }
+            if (strtoupper($request->method) === 'GET') {
+                return Response::redirect($login);
             }
 
             throw HttpException::unauthorized('Sign in first.');
