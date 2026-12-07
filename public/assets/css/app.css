@@ -209,7 +209,8 @@ button { cursor: pointer; }
     .brand__tag { display: none; }
 }
 @media (max-width: 34rem) {
-    .header-actions .wa, .header-actions .signin { display: none; }
+    .header-actions .wa, .header-actions .signin:not(.signin--keep) { display: none; }
+    .u-hide-sm { display: none !important; } /* a utility: beats .btn and friends */
 }
 
 /* ===== Buttons ===== */
@@ -223,14 +224,49 @@ button { cursor: pointer; }
     padding: 0 var(--space-4);
     border: 1px solid transparent;
     border-radius: var(--radius);
+    font: inherit;
     font-weight: 600;
     text-decoration: none;
     background: var(--brand);
     color: #fff;
+    cursor: pointer;
+    user-select: none;
+    /* No double-tap zoom delay on phones, no grey flash: the press style below is the feedback. */
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms, transform 80ms, box-shadow 120ms;
 }
 
 .btn:hover { background: var(--brand-strong); }
+.btn:active { transform: translateY(1px) scale(0.98); }
+.btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 45%, transparent); outline-offset: 2px; }
 .btn[disabled], .btn[aria-disabled="true"] { opacity: 0.55; pointer-events: none; }
+
+/* Pressed and waiting for the server (forms.js): stays solid, shows a spinner. */
+.btn.is-busy { opacity: 1; cursor: progress; }
+.btn.is-busy::after {
+    content: "";
+    width: 1em;
+    height: 1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: kodi-spin 0.7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .btn { transition: none; }
+    .btn:active { transform: none; }
+    .btn.is-busy::after { animation-duration: 2s; }
+}
+
+/* Reserve the Turnstile widget's height so the submit button does not jump
+   down under the user's finger when the widget appears. */
+.cf-turnstile { min-height: 65px; margin-block: var(--space-3); line-height: 0; }
+
+/* Phones: the main button of a single-column form spans the width, a thumb-sized target. */
+@media (max-width: 34rem) {
+    .u-page-sm form > .btn[type="submit"] { width: 100%; min-height: 3rem; }
+}
 
 .btn--ghost {
     background: transparent;
@@ -1393,3 +1429,222 @@ body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100
 .revision-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .revision-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 0.875rem; }
 .field textarea[aria-invalid="true"], .field input[aria-invalid="true"] { border-color: var(--danger); }
+
+
+/* ===== Signed-in area (design §17) ===== */
+
+/* Account menu: <details>, so it opens without JS; on phones too. */
+.account-menu { position: relative; }
+.account-menu__button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+.account-menu__button::-webkit-details-marker { display: none; }
+.account-menu__button:hover { background: var(--bg-soft); }
+.account-menu__avatar {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    font-weight: 800;
+}
+.account-menu[open] .account-menu__button .icon { transform: rotate(180deg); }
+.account-menu__panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.25rem);
+    z-index: 70;
+    display: grid;
+    min-width: 14rem;
+    padding: var(--space-2);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lg);
+}
+.account-menu__who { display: grid; margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); font-size: 0.875rem; }
+.account-menu__who .mono { color: var(--muted); font-size: 0.8125rem; }
+.account-menu__panel a, .account-menu__panel button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-sm, 0.375rem);
+    background: none;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
+}
+.account-menu__panel a:hover, .account-menu__panel button:hover { background: var(--bg-soft); color: var(--brand); }
+.account-menu__panel form { margin: 0; }
+@media (max-width: 34rem) {
+    .account-menu__name { display: none; }
+}
+
+/* App shell: sidebar + content; phones get a bottom tab bar instead. */
+.app-shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: calc(100vh - var(--header-h)); }
+.app-side {
+    position: sticky;
+    top: var(--header-h);
+    align-self: start;
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    height: calc(100vh - var(--header-h));
+    overflow-y: auto;
+    padding: var(--space-4) var(--space-3);
+    border-right: 1px solid var(--line);
+    background: var(--bg-soft);
+}
+.app-side__link {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+}
+.app-side__link:hover { background: var(--bg); color: var(--brand); }
+.app-side__link[aria-current="page"] { background: var(--brand); color: #fff; }
+.app-side__link span:first-of-type { flex: 1; }
+.app-badge {
+    min-width: 1.5rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 800;
+    line-height: 1.5rem;
+    text-align: center;
+}
+.app-side__link[aria-current="page"] .app-badge { background: #fff; color: var(--brand); }
+.app-content { min-width: 0; }
+.app-tabs { display: none; }
+
+@media (max-width: 52rem) {
+    .app-shell { grid-template-columns: minmax(0, 1fr); }
+    .app-side { display: none; }
+    .app-content { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+    .app-tabs {
+        position: fixed;
+        inset: auto 0 0 0;
+        z-index: 40;
+        display: flex;
+        padding: 0 0 env(safe-area-inset-bottom);
+        background: var(--bg);
+        border-top: 1px solid var(--line);
+        box-shadow: 0 -4px 12px rgb(0 0 0 / 0.05);
+    }
+    .app-tabs__link {
+        position: relative;
+        flex: 1;
+        display: grid;
+        justify-items: center;
+        align-content: center;
+        gap: 2px;
+        min-height: 3.75rem;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        color: var(--muted);
+        text-decoration: none;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-tabs__link .icon { width: 1.375rem; height: 1.375rem; }
+    .app-tabs__link[aria-current="page"] { color: var(--brand); }
+    .app-tabs__link--primary .icon {
+        width: 2.5rem;
+        height: 2.5rem;
+        padding: 0.5rem;
+        border-radius: 50%;
+        background: var(--brand);
+        color: #fff;
+    }
+    .app-tabs__link .app-badge { position: absolute; top: 0.375rem; left: calc(50% + 0.5rem); line-height: 1.25rem; min-width: 1.25rem; }
+}
+
+/* Dashboard cards: a count, what it means, and the one action that resolves it. */
+.dash-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-3); }
+.dash-card {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    color: var(--ink);
+    text-decoration: none;
+}
+a.dash-card:hover { border-color: var(--brand); }
+.dash-card b { font-size: 1.75rem; font-weight: 800; line-height: 1; }
+.dash-card small { color: var(--muted); font-size: 0.8125rem; }
+.dash-card--alert { border-color: #fca5a5; background: #fef2f2; }
+.dash-card--alert b { color: var(--danger); }
+.dash-card--warn { border-color: #fcd34d; background: #fffbeb; }
+.dash-card--warn b { color: var(--warn); }
+.dash-card--ok b { color: var(--ok); }
+
+.task-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.task {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+}
+.task__what { flex: 1 1 14rem; min-width: 0; }
+.task__what a { font-weight: 700; color: var(--ink); text-decoration: none; }
+.task__what small { display: block; color: var(--muted); }
+.task__actions { display: flex; gap: var(--space-2); }
+.task__actions form { margin: 0; }
+@media (max-width: 34rem) {
+    .task__actions { flex: 1 1 100%; }
+    .task__actions form { flex: 1; }
+    .task__actions .btn { width: 100%; min-height: 3rem; }
+}
+
+/* Plain data table (Leads). Scrolls sideways on phones instead of squashing. */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.table th, .table td { padding: var(--space-3); border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.table thead th { background: var(--bg-soft); font-size: 0.8125rem; color: var(--muted); }
+.table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: 0; }
+.table tbody th a { color: var(--ink); font-weight: 700; text-decoration: none; }
+.table tbody th a:hover { color: var(--brand); }
+
+/* Phones: two stat cards a row, unit names wrap so the numbers stay on screen. */
+.table tbody th[scope="row"] { white-space: normal; min-width: 9rem; }
+@media (max-width: 40rem) {
+    .dash-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+    .dash-card { padding: var(--space-3); }
+    .dash-card small { font-size: 0.75rem; }
+    .table th, .table td { padding: var(--space-2); }
+}

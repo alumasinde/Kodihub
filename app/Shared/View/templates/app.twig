@@ -1,0 +1,56 @@
+{% extends 'base.twig' %}
+{# The signed-in area (design §17): sidebar on desktop, tab bar on phones, no
+   marketing footer. Pages extend this and fill {% block content %}.
+   The auth middleware also sends no-store + X-Robots-Tag on these responses. #}
+
+{% block meta %}
+    <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block header %}
+    <header class="site-header app-header">
+        <a class="brand" href="{{ viewer ? viewer.homePath : '/' }}">
+            <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
+            <span class="brand__name">Kodi<b>Hub</b>{% if viewer %}<span class="brand__tag">{{ viewer.isStaff ? 'Staff' : 'Caretaker' }}</span>{% endif %}</span>
+        </a>
+        <div class="header-actions">
+            <a class="signin signin--keep" href="/">{% include 'components/icon.twig' with { name: 'external-link' } only %}<span class="u-hide-sm">&nbsp;View site</span></a>
+            {% if viewer %}
+                {% include 'components/account-menu.twig' with { user: viewer } only %}
+            {% endif %}
+        </div>
+    </header>
+{% endblock %}
+
+{% block body %}
+    {% set nav = viewer ? workspace_nav(viewer) : null %}
+    <div class="app-shell">
+        {% if nav %}
+            <nav class="app-side" aria-label="{{ nav.label }} workspace">
+                {% for item in nav.items %}
+                    <a class="app-side__link" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>
+                        {% include 'components/icon.twig' with { name: item.icon } only %}
+                        <span>{{ item.label }}</span>
+                        {% if item.badge > 0 %}<span class="app-badge" aria-label="{{ item.badge }} waiting">{{ item.badge }}</span>{% endif %}
+                    </a>
+                {% endfor %}
+            </nav>
+        {% endif %}
+        <div class="app-content">
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+    {% if nav %}
+        <nav class="app-tabs" aria-label="{{ nav.label }} workspace, short">
+            {% for item in nav.items|filter(i => i.tab) %}
+                <a class="app-tabs__link{% if item.key == 'post' %} app-tabs__link--primary{% endif %}" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>
+                    {% include 'components/icon.twig' with { name: item.icon } only %}
+                    <span>{{ item.key == 'post' ? 'Post' : (item.label|split(' ')|first) }}</span>
+                    {% if item.badge > 0 %}<span class="app-badge">{{ item.badge }}</span>{% endif %}
+                </a>
+            {% endfor %}
+        </nav>
+    {% endif %}
+{% endblock %}
+
+{% block footer %}{% endblock %}

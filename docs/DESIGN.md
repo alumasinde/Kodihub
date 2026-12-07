@@ -968,7 +968,7 @@ Today nothing records when a listing became visible. Add `listings.went_live_at`
 
 A weekly renewal of a unit that was already live does **not** move it, so confirmations never re-alert anyone. The matcher reads `went_live_at > last run` (stored in `alert_runs`) and checks that the listing is live at that moment, using the M11 rule.
 
-### Data (migration `0061`)
+### Data (migration `0062`)
 
 | Change | Why |
 |---|---|
@@ -1039,3 +1039,155 @@ bin/console  alerts:send [--limit] · alerts:prune
 | A2 | WhatsApp channel (Meta Cloud API, `/hooks/whatsapp`, contact preferences, SMS fallback after 15 minutes); alerts and renewals use it when the renter prefers it |
 | A3 | Email via SES for staff (new-device sign-in, suspension and role notices), SNS bounce webhook |
 | A4 | Places admin (stages, supermarkets), so location facts show on listings |
+
+---
+
+## 17. Signed-in experience: dashboards and the app layout (built: D1–D3, 2026-12-07)
+
+**Problem:** sign-in changes almost nothing. Everyone lands back on the public home page and sees the same marketing header and footer as an anonymous renter. Caretakers have two separate pages (`/my/listings`, `/my/buildings`) with no overview. Staff tools are four header links (Field, Review, Content, Admin), which overflow the header at 1024 px. On phones, Sign in and Sign out are hidden altogether.
+
+**Goal:** after sign-in, each person lands on a home that tells them what needs doing today, inside a layout that clearly says "you're in your account". The public site stays exactly as it is for renters.
+
+### Principles
+
+- **Renters keep browsing without accounts.** No renter sign-up: the product works without one (contact reveal, reports and alerts via `/a/{token}` need no login). Fewer accounts also means less personal data held.
+- **URLs stay.** `/my/listings`, `/my/buildings`, `/field`, `/moderation` and `/admin/*` keep working; links and bookmarks don't break. New pages are added next to them.
+- **One page answers "what do I do now?"** Cards lead with counts that need action, each linking to the filtered list that resolves it.
+- **Same security as today:** ownership checked in the service layer, CSRF on every POST, rate-limited writes, audited state changes, `no-store` and `noindex` on every signed-in page.
+
+### Two layouts
+
+| | Public site (`base.twig`, as today) | App layout (new `app.twig`, extends the same head) |
+|---|---|---|
+| Used by | `/`, `/map`, `/l/…`, `/areas/…`, `/near/…`, landing pages, `/login*` | `/my*`, `/field*`, `/moderation`, `/admin*`, `/account/*` |
+| Header | Marketing nav, "List your property", sign-in link | Logo, workspace name ("Caretaker" / "Staff"), "View site" link, account menu |
+| Navigation | Top nav | **Desktop:** left sidebar. **Phone:** bottom tab bar, max 5 items, thumb-reachable |
+| Footer | Full footer | None |
+| Indexing | Per page (§15) | `noindex, nofollow`, `Cache-Control: no-store` for the whole layout |
+
+- **Account menu (both layouts):** when signed in, the name link and Sign out button become one menu: Dashboard, Account security (staff), Sign out. It's a `<details>` element, so it works without JS, and it shows on phones too, which fixes the missing Sign in/Sign out.
+- **Public header for signed-in staff** loses the Field/Review/Content/Admin links: one "Dashboard" entry in the menu replaces them, which fixes the 1024 px overflow.
+
+### Where sign-in lands
+
+A safe `next` link (internal path only, as today) still wins. Without one, `AuthService` picks a home from the account's roles, checked in this order:
+
+| Account has | Home |
+|---|---|
+| `admin.access`, `listing.moderate` or `content.manage` | `/admin` (staff workspace) |
+| `building.manage` without the above (field agent) | `/field` |
+| Anything else (caretaker, owner, agent) | `/my` (new) |
+
+The same rule backs the "Dashboard" menu link, so it's one function (`User::homePath()`), unit-tested.
+
+### Caretaker home: `/my`
+
+Sidebar or tabs: **Overview · Listings · Buildings · Leads · Account**.
+
+**Overview cards**, each a count that links to the list that resolves it:
+
+| Card | Means | Rule (from existing data) | Action on the card |
+|---|---|---|---|
+| **Confirm today** | Live units that drop off the map soon unless confirmed | `active` and `last_verified_at` older than 5 days (live ends at 7) | "Still vacant" and "Taken" buttons per unit |
+| **Live** | Units renters can see now | `Listing::isLive` (active, confirmed within 7 days) | View on map |
+| **Off the map** | Active but not confirmed for 7+ days | `active`, `last_verified_at` older than 7 days | "Still vacant" puts it back |
+| **In review** | Waiting for a moderator | `pending_review` | None; shows "usually within a day" |
+| **Needs your answer** | Renters say it's taken | `disputed` | "Still vacant" / "Taken" (same as the dispute SMS) |
+| **Renters this week** | People who asked for the number | `lead_events` in the last 7 days, distinct `visitor_hash`, by channel (call / WhatsApp) | Per-unit breakdown on Leads |
+| **Rejected** | Posts moderation refused | `rejected`, newest first, with the moderator's note | Post again |
+
+Plus: a **"Post a vacancy"** primary button, and a **trust note** for probation accounts ("Your first 3 posts are checked by our team. 1 of 3 approved").
+
+**New caretaker actions (web, so they don't depend on SMS):**
+- `POST /my/listings/{id}/confirm`: "Still vacant". Same effect as renewal answer 1 (`markVerified`, and `went_live_at` when the unit had lapsed, per §16). Also closes any open renewal question for the unit, so the SMS and the web never disagree.
+- `POST /my/listings/{id}/taken`: "Taken". Same as renewal answer 2; the unit leaves the map at once.
+- A disputed unit uses the same two buttons: they go through the existing `settleDispute` and resolve the open "taken" reports. There is no separate `/dispute` route.
+
+Both:
+- check that the caretaker owns the building (404 if not, so other ids don't leak);
+- are idempotent (a second "Taken" changes nothing and says so);
+- are audited: `listing.confirmed` / `listing.taken` with `{channel: web, dispute}`, or `renewal.answered` when an SMS question was open;
+- use rate policy `my.write` (30 a minute and 300 an hour per user);
+- redirect back to `/my` or `/my/listings` (a fixed allow-list) with a toast; hx-boost makes that a swap, and without JS it is a plain reload.
+
+**Leads tab:** per unit, renters in the last 7 and 30 days, split by call and WhatsApp, as counts only. No visitor data is shown; `visitor_hash` only de-duplicates.
+
+**Buildings tab:** the existing `/my/buildings` list, moved into the layout.
+
+**Account tab:** name and phone (read-only, changed through support), sign out of other devices (`logoutOthers` already exists), and for staff a link to `/account/security`.
+
+### Staff workspace: `/admin`
+
+One sidebar, with sections shown by permission (nobody sees a link they would get a 403 on):
+
+| Section | Permission | Badge count |
+|---|---|---|
+| Overview | `admin.access` or any staff permission below | n/a |
+| Review queue (`/moderation`) | `listing.moderate` | pending listings + open flags (open reports show on the Overview counters) |
+| Field (`/field`) | `building.manage` | onboardings waiting for a YES |
+| Area guides, Landmarks | `content.manage` | unpublished drafts |
+| Users, Audit log | `admin.access` | n/a |
+| Account security | any staff | n/a |
+
+- The **Overview** becomes a "today" list: the badge counts above as cards, then the existing dashboard counters and the latest audit rows (admins only).
+- Moderators and editors, who used to get a 403 on `/admin`, can open the Overview (`User::isOfficeStaff`: `admin.access`, `listing.moderate` or `content.manage`). They see only their own sections; the admin-only data (counters, audit rows) stays behind `admin.access`. Field agents only are sent to `/field`, their home.
+- Badge counts are three small `COUNT`s on indexed columns (`WorkspaceRepository::badges`), run once per staff page render.
+
+### Field agents
+
+`/field` moves into the app layout with the field sidebar: Today (onboardings waiting, consent SMS not answered after 24 h), New onboarding, Account. Nothing else changes.
+
+### Phones
+
+- The bottom tab bar holds 4–5 items: caretakers get Overview · Listings · Post (centre, primary) · Leads · Account. Staff get the sections they hold, plus "More" when there are over 5.
+- Card actions are full-width 48 px buttons, with the busy spinner from `forms.js`.
+- The app layout has no marketing footer, so the actions sit within reach.
+
+### Data and queries
+
+- **No new tables.** One index: `lead_events (listing_id, created_at)` for the per-unit lead counts. The existing single-column indexes make it scan.
+- **`MyDashboardQuery`:** one grouped query over the caretaker's listings (`status`, `last_verified_at` bucket) plus one lead query. It works per account, so the number of listings a caretaker has doesn't change the number of queries.
+- **Staff badges:** `COUNT`s on `listings (status_id, …)`, `moderation_flags (resolved_at)`, `reports (resolved_at)`, `field_onboardings (status)`, and `area_guides` (draft ≠ published).
+
+### Where it lives
+
+```
+app/Shared/View/templates/app.twig           app layout (sidebar, tab bar, account menu)
+app/Shared/View/templates/components/account-menu.twig
+app/Modules/Accounts/User.php                homePath()
+app/Modules/Listings/Http/MyHomeController.php    GET /my, /my/leads, /my/account
+app/Modules/Listings/MyDashboardQuery.php
+app/Modules/Listings/Http/MyListingsController.php  + confirm / taken / dispute actions
+app/Modules/Admin/StaffWorkspace.php         sections + badge counts by permission
+```
+
+### Tests
+
+- **`homePath`:** for each role mix (admin; moderator; editor; field agent; caretaker; caretaker with field agent). Sign-in without `next` lands there, and an unsafe `next` (off-site, `//`) is ignored.
+- **`/my`:** each card counts the right units at the 5- and 7-day edges, and leads count distinct visitors.
+- **Caretaker actions:** confirm and taken change the unit and close the open renewal; another caretaker's unit gives 404; repeats change nothing; actions without CSRF give 403; the rate limit holds; actions are audited.
+- **Staff workspace:** each role sees only its sections; moderators reach the Overview but get 403 on Users and Audit.
+- **Layout:** every app-layout page sends `no-store` and `noindex`; the account menu renders for every role.
+
+### Open questions
+
+1. **Caretaker home URL:** decided: `/my`.
+2. **Web confirm vs. SMS:** decided: the same. Both mean the caretaker vouched for it today.
+3. **Owners and agents:** treated as caretakers. Staff who also hold one of those roles get a "My listings" item.
+
+### Milestones
+
+| Step | Content |
+|---|---|
+| D1 | App layout, account menu (fixes the phone and 1024 px header problems), `homePath` landing |
+| D2 | Caretaker `/my`: overview cards, confirm/taken/dispute actions, Leads and Account tabs |
+| D3 | Staff workspace sidebar, badges, moderators and editors on the Overview; field agents in the layout |
+
+Order: D1–D3 before alerts (§16), because alerts will need a place in the signed-in area and staff counts.
+
+**As built (D1–D3):**
+- Code: `app.twig` + `components/account-menu.twig`; `Admin\Workspace` (sidebar and phone tab bar) and `WorkspaceRepository` (badges); `Listings\MyDashboard` (pure bucketing: Confirm today from day 5, Off the map after day 7) and `MyHomeController`; `RenewalService::answerFromWeb`; `LeadRepository::summaryPerListing`.
+- Migration `0061_caretaker_dashboard`: `renewal_channels` row `web`, index `lead_events (listing_id, created_at)`.
+- Sign-in lands on `User::homePath()` when there is no `next`; `safeNext` also rejects backslashes, control characters and anything over 512 characters (it let `/\evil.com` through before).
+- Every page behind `auth` sends `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`.
+- Tests: `WorkspaceDatabaseTest` (home path and sidebar by role, bucket edges, leads summary, confirm/taken over HTTP with CSRF, ownership and audit, staff overview and the field-agent redirect); `StaffPasswordDatabaseTest` checks an unsafe `next` lands on the home path.

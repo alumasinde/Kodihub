@@ -205,7 +205,7 @@ final class LoginController
 
         $this->auth->login($user, $this->session($request), $request);
 
-        return Response::redirect($this->consumeNext($request));
+        return Response::redirect($this->consumeNext($request, $user));
     }
 
     /** @param array<string, string> $vars */
@@ -251,7 +251,7 @@ final class LoginController
         $session->remove('login_method');
         $this->auth->login($user, $session, $request, $method);
 
-        return Response::redirect($this->consumeNext($request));
+        return Response::redirect($this->consumeNext($request, $user));
     }
 
     /** @param array<string, string> $vars */
@@ -314,20 +314,27 @@ final class LoginController
     private function safeNext(Request $request): string
     {
         $next = (string) $request->input('next', '/');
-        if (!str_starts_with($next, '/') || str_starts_with($next, '//')) {
+        // Browsers read "/\evil.com" as "//evil.com": backslashes and control characters never pass.
+        if (!str_starts_with($next, '/') || str_starts_with($next, '//') || strpbrk($next, "\\\r\n\t") !== false || strlen($next) > 512) {
             return '/';
         }
 
         return $next;
     }
 
-    private function consumeNext(Request $request): string
+    /**
+     * The page that sent them to sign in, if it was a real internal page; otherwise
+     * (no page, or just the home page) their own home: workspace, field queue or /my.
+     */
+    private function consumeNext(Request $request, User $user): string
     {
         $session = $this->session($request);
         $next = $session->get('login_next');
         $session->remove('login_next');
         $session->remove('login_phone');
 
-        return is_string($next) && str_starts_with($next, '/') && !str_starts_with($next, '//') ? $next : '/';
+        $safe = is_string($next) && str_starts_with($next, '/') && !str_starts_with($next, '//') && !str_contains($next, '\\');
+
+        return $safe && $next !== '/' ? $next : $user->homePath();
     }
 }

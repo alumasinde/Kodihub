@@ -56,6 +56,11 @@ return [
             ['limit' => 20, 'window' => 3600, 'scope' => 'ip'],
             ['limit' => 10, 'window' => 3600, 'scope' => 'email'],
         ],
+        // Caretaker buttons (Still vacant / Taken, sign out other devices).
+        'my.write' => [
+            ['limit' => 30, 'window' => 60, 'scope' => 'user'],
+            ['limit' => 300, 'window' => 3600, 'scope' => 'user'],
+        ],
         'account.security' => [
             ['limit' => 5, 'window' => 900, 'scope' => 'user'],
             ['limit' => 20, 'window' => 86400, 'scope' => 'user'],

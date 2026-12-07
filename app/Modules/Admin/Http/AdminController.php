@@ -13,6 +13,7 @@ use App\Modules\Accounts\UserRepository;
 use App\Modules\Admin\AdminRepository;
 use App\Modules\Admin\AdminService;
 use App\Modules\Admin\AuditRepository;
+use App\Modules\Admin\WorkspaceRepository;
 use App\Modules\Listings\ListingFilter;
 use App\Modules\Listings\ListingRepository;
 use App\Shared\Audit\AuditActor;
@@ -37,17 +38,35 @@ final class AdminController
         private readonly ListingRepository $listings,
         private readonly Hasher $hasher,
         private readonly Clock $clock,
+        private readonly WorkspaceRepository $workspace,
     ) {
     }
 
-    /** @param array<string, string> $vars */
+    /**
+     * Staff Overview: "what needs doing" cards for the sections this account holds;
+     * the back-office counters and audit feed only for admin.access.
+     *
+     * @param array<string, string> $vars
+     */
     public function index(Request $request, array $vars): Response
     {
+        $user = $request->attribute('user');
+        assert($user instanceof User);
+        if (!$user->isStaff()) {
+            throw HttpException::forbidden();
+        }
+        if (!$user->isOfficeStaff()) {
+            return Response::redirect('/field'); // field agents work from their queue
+        }
+
+        $admin = $user->hasPermission('admin.access');
+        $cutoff = $this->clock->now()->modify('-7 days');
+
         return Response::html($this->view->render('pages/admin/index.twig', [
             'nav_active' => 'admin',
-            'counts' => $this->admin->counts($this->clock->now()->modify('-7 days'))
-                + ['live' => $this->listings->liveCount(new ListingFilter(), $this->clock->now()->modify('-7 days'))],
-            'recent' => $this->audit->browse([], 1, 10)['rows'],
+            'badges' => $this->workspace->badges($user),
+            'counts' => $admin ? $this->admin->counts($cutoff) + ['live' => $this->listings->liveCount(new ListingFilter(), $cutoff)] : null,
+            'recent' => $admin ? $this->audit->browse([], 1, 10)['rows'] : [],
         ]));
     }
 

@@ -241,7 +241,9 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
         $form = $send('GET', '/login/password');
         self::assertSame(200, $form->status());
         self::assertSame('no-store', $form->headers()['Cache-Control'] ?? null);
-        $base = ['_token' => $token($form), 'rendered_at' => (string) (time() - 10), 'next' => '/admin'];
+        // Browsers read "/\evil.com" as "//evil.com": an unsafe next is dropped and
+        // the account lands on its own home, /admin for an admin (design §17).
+        $base = ['_token' => $token($form), 'rendered_at' => (string) (time() - 10), 'next' => '/\\evil.com'];
 
         $wrong = $send('POST', '/login/password', $base + ['email' => $email, 'password' => 'nope nope nope']);
         self::assertSame(422, $wrong->status());

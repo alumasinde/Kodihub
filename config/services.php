@@ -32,6 +32,8 @@ use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
 use App\Modules\Admin\AdminRepository;
 use App\Modules\Admin\AdminService;
+use App\Modules\Admin\Workspace;
+use App\Modules\Admin\WorkspaceRepository;
 use App\Modules\Admin\AuditRepository;
 use App\Modules\Admin\Http\AdminController;
 use App\Modules\Buildings\BuildingRepository;
@@ -44,6 +46,7 @@ use App\Modules\FieldOps\OnboardingRepository;
 use App\Modules\FieldOps\OnboardingService;
 use App\Modules\Listings\Http\ListingsController;
 use App\Modules\Listings\Http\MyListingsController;
+use App\Modules\Listings\Http\MyHomeController;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
 use App\Modules\Moderation\DuplicateGuard;
@@ -185,6 +188,15 @@ return [
             return $user !== null && !$user->isSuspended() ? $user : null;
         }));
 
+
+        // workspace_nav(viewer): the signed-in area's sections and badges for app.twig (design §17).
+        $twig->addFunction(new TwigFunction('workspace_nav', static function (User $user) use ($c): array {
+            $request = $c->has('request') ? $c->get('request') : null;
+            $workspace = $c->get('admin.workspace');
+            assert($workspace instanceof Workspace);
+
+            return $workspace->for($user, $request instanceof Request ? $request->path : '/');
+        }));
 
         $twig->addFunction(new TwigFunction('csp_nonce', static function () use ($c): string {
             $request = $c->has('request') ? $c->get('request') : null;
@@ -983,6 +995,22 @@ return [
         );
     },
 
+    'controller.my_home' => static function (Container $c): MyHomeController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new MyHomeController(
+            $c->get('view'),
+            $c->get('listings.repository'),
+            $c->get('leads.repository'),
+            $c->get('renewals.service'),
+            $c->get('auth'),
+            $c->get('accounts.sessions'),
+            $c->get('hasher'),
+            $clock,
+        );
+    },
+
     // ---- FieldOps (design §10 flow A) ---------------------------------------------------------
 
     'fieldops.onboardings' => static function (Container $c): OnboardingRepository {
@@ -1173,6 +1201,15 @@ return [
         });
     },
 
+    'admin.workspace_counts' => static fn (Container $c): WorkspaceRepository => new WorkspaceRepository(static function () use ($c): PDO {
+        $db = $c->get('db');
+        assert($db instanceof PDO);
+
+        return $db;
+    }),
+
+    'admin.workspace' => static fn (Container $c): Workspace => new Workspace($c->get('admin.workspace_counts')),
+
     'admin.audit' => static function (Container $c): AuditRepository {
         return new AuditRepository(static function () use ($c): PDO {
             $db = $c->get('db');
@@ -1209,6 +1246,7 @@ return [
             $c->get('listings.repository'),
             $c->get('hasher'),
             $clock,
+            $c->get('admin.workspace_counts'),
         );
     },
 

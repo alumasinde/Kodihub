@@ -1,0 +1,38 @@
+{% extends 'app.twig' %}
+
+{% block title %}Leads · {{ app.name }}{% endblock %}
+
+{% block content %}
+<main class="page">
+    <h1>Leads</h1>
+    <p class="muted">Renters who tapped Call or WhatsApp on your units. Each renter counts once per unit; we never show who they are.</p>
+
+    <div class="dash-cards">
+        <div class="dash-card"><b>{{ week }}</b><span>This week</span><small>Last 7 days</small></div>
+        <div class="dash-card"><b>{{ month }}</b><span>This month</span><small>Last 30 days</small></div>
+    </div>
+
+    {% if listings is empty %}
+        <p class="card u-pad u-mt-4">No units yet. <a href="/my/listings/new">Post a vacancy</a> and renters' interest shows up here.</p>
+    {% else %}
+        <div class="table-wrap u-mt-4">
+            <table class="table">
+                <thead><tr><th scope="col">Unit</th><th scope="col">7 days</th><th scope="col">30 days</th><th scope="col">Call</th><th scope="col">WhatsApp</th></tr></thead>
+                <tbody>
+                    {% for l in listings %}
+                        {% set s = summary[l.id]|default({ week: 0, month: 0, call: 0, whatsapp: 0 }) %}
+                        <tr>
+                            <th scope="row"><a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a>{% if not l.isLive(now) %} <small class="muted">(not on the map)</small>{% endif %}</th>
+                            <td class="mono">{{ s.week }}</td>
+                            <td class="mono">{{ s.month }}</td>
+                            <td class="mono">{{ s.call }}</td>
+                            <td class="mono">{{ s.whatsapp }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="muted u-mt-4">Lots of interest but no tenant yet? Check the rent and move-in cost against similar units nearby.</p>
+    {% endif %}
+</main>
+{% endblock %}

@@ -231,6 +231,22 @@ final class ListingRepository
         return is_array($row) ? $this->hydrate($row, true) : null;
     }
 
+    /**
+     * The caretaker's own listing, or null: another account's id looks exactly like a
+     * missing one, so the caretaker pages never confirm which ids exist.
+     */
+    public function findOwned(string $publicId, int $caretakerId): ?Listing
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT ' . $this->columns() . ' ' . $this->from() . '
+             WHERE l.public_id = :id AND b.caretaker_user_id = :uid AND l.deleted_at IS NULL'
+        );
+        $stmt->execute(['id' => $publicId, 'uid' => $caretakerId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
     /** @return list<Listing> */
     public function forCaretaker(int $userId): array
     {

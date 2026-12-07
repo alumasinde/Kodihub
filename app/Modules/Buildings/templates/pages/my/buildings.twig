@@ -1,8 +1,8 @@
-{% extends 'base.twig' %}
+{% extends 'app.twig' %}
 
 {% block title %}My buildings · {{ app.name }}{% endblock %}
 
-{% block body %}
+{% block content %}
 <main class="page">
     <div class="section-head u-flush-head">
         <h2>{% include 'components/icon.twig' with { name: 'building-2' } only %} My buildings</h2>

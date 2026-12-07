@@ -123,6 +123,35 @@ final class RenewalRepository
         return $this->hydrate($stmt->fetch(PDO::FETCH_ASSOC));
     }
 
+    /** The unanswered question for this listing, if one is out (any age: the web answer closes it). */
+    public function openForListing(int $listingId): ?Renewal
+    {
+        $stmt = $this->db()->prepare(
+            self::SELECT . ' WHERE r.listing_id = :listing AND r.answered_at IS NULL ORDER BY r.sent_at DESC, r.id DESC LIMIT 1'
+        );
+        $stmt->execute(['listing' => $listingId]);
+
+        return $this->hydrate($stmt->fetch(PDO::FETCH_ASSOC));
+    }
+
+    /** Locks the listing row and returns its status code (null when deleted or missing). */
+    public function lockListingStatus(int $listingId): ?string
+    {
+        $stmt = $this->db()->prepare('SELECT status_id FROM listings WHERE id = :id AND deleted_at IS NULL FOR UPDATE');
+        $stmt->execute(['id' => $listingId]);
+        $statusId = $stmt->fetchColumn();
+        if ($statusId === false) {
+            return null;
+        }
+        foreach ($this->lookups->rows(LookupTable::LISTING_STATUSES, true) as $row) {
+            if ($row->id === (int) $statusId) {
+                return $row->code;
+            }
+        }
+
+        return null;
+    }
+
     /** Serialises asks for one caretaker, so two runs cannot both open a question. */
     public function lockCaretaker(int $userId): void
     {

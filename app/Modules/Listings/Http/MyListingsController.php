@@ -54,6 +54,7 @@ final class MyListingsController
             // Renters who asked for the number in the last 7 days (M15), per listing id.
             'renters' => $this->leads->rentersPerListing(array_map(static fn ($l): int => $l->id, $listings), $now->modify('-7 days')),
             'saved' => $request->input('saved', '') ?? '',
+            'done' => in_array($request->input('done', ''), ['confirmed', 'taken', 'unchanged'], true) ? $request->input('done') : null,
             'now' => $now,
         ]));
     }

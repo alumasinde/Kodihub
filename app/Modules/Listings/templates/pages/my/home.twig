@@ -1,0 +1,111 @@
+{% extends 'app.twig' %}
+
+{% block title %}Overview · {{ app.name }}{% endblock %}
+
+{% block content %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Hello, {{ viewer().firstName }}</h1>
+            <p class="muted">
+                {% if dash.needsAction > 0 %}
+                    {{ dash.needsAction }} {{ dash.needsAction == 1 ? 'unit needs' : 'units need' }} you today.
+                {% elseif total > 0 %}
+                    Nothing needs you today. Your live units are confirmed.
+                {% else %}
+                    Post your first vacancy and renters nearby will see it on the map.
+                {% endif %}
+            </p>
+        </div>
+        <a class="btn u-ml-auto u-hide-sm" href="/my/listings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy</a>
+    </div>
+
+    {% include 'partials/done-toast.twig' with { done: done } only %}
+
+    {% if probation %}
+        <p class="card u-pad">
+            {% include 'components/icon.twig' with { name: 'shield-check' } only %}
+            Your first {{ trusted_at }} posts are checked by our team before they go live.
+            <b>{{ trust }} of {{ trusted_at }}</b> approved so far.
+        </p>
+    {% endif %}
+
+    <div class="dash-cards u-mt-4">
+        <a class="dash-card{% if dash.count('confirm') > 0 %} dash-card--warn{% endif %}" href="#confirm">
+            <b>{{ dash.count('confirm') }}</b><span>Confirm today</span><small>Drop off the map in 2 days unless you confirm</small>
+        </a>
+        <a class="dash-card dash-card--ok" href="/my/listings">
+            <b>{{ dash.count('live') }}</b><span>Live</span><small>Renters can see these now</small>
+        </a>
+        <a class="dash-card{% if dash.count('off') > 0 %} dash-card--alert{% endif %}" href="#off">
+            <b>{{ dash.count('off') }}</b><span>Off the map</span><small>Not confirmed for 7 days</small>
+        </a>
+        <a class="dash-card{% if dash.count('disputed') > 0 %} dash-card--alert{% endif %}" href="#disputed">
+            <b>{{ dash.count('disputed') }}</b><span>Needs your answer</span><small>Renters say it is taken</small>
+        </a>
+        <a class="dash-card" href="#review">
+            <b>{{ dash.count('review') }}</b><span>In review</span><small>Usually checked within a day</small>
+        </a>
+        <a class="dash-card" href="/my/leads">
+            <b>{{ dash.rentersThisWeek }}</b><span>Renters this week</span><small>Asked for your number</small>
+        </a>
+    </div>
+
+    {% for section in [
+        { key: 'disputed', title: 'Renters say these are taken', note: 'Hidden from the map until you answer.' },
+        { key: 'off', title: 'Off the map', note: 'Still vacant? Confirm and it goes straight back on.' },
+        { key: 'confirm', title: 'Confirm today', note: 'Live now, but each needs a yes within 7 days of the last one.' },
+    ] %}
+        {% if dash.count(section.key) > 0 %}
+            <section class="u-mt-4" id="{{ section.key }}">
+                <h2>{{ section.title }}</h2>
+                <p class="muted">{{ section.note }}</p>
+                <ul class="task-list" role="list">
+                    {% for l in dash.buckets[section.key] %}
+                        <li class="task">
+                            <div class="task__what">
+                                <a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a>
+                                <small>{{ l.areaName }} · KSh {{ l.rent|number_format(0, '.', ',') }}/mo{% if l.lastVerifiedAt %} · {{ l.verifiedAgo(now)|lower }}{% endif %}</small>
+                            </div>
+                            {% include 'partials/unit-actions.twig' with { l: l, back: '/my' } only %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+    {% endfor %}
+
+    {% if dash.count('review') > 0 %}
+        <section class="u-mt-4" id="review">
+            <h2>In review</h2>
+            <ul class="task-list" role="list">
+                {% for l in dash.buckets.review %}
+                    <li class="task"><div class="task__what"><a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a><small>Waiting for our team; you'll get an SMS when it is live.</small></div></li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    {% if dash.count('rejected') > 0 %}
+        <section class="u-mt-4">
+            <h2>Not approved</h2>
+            <ul class="task-list" role="list">
+                {% for l in dash.buckets.rejected %}
+                    <li class="task">
+                        <div class="task__what"><a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a><small>Check the SMS we sent for the reason, then post it again.</small></div>
+                        <div class="task__actions"><a class="btn btn--sm btn--ghost" href="/my/listings/new">Post again</a></div>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    {% if total == 0 %}
+        <div class="card u-pad-lg u-center u-mt-4">
+            <h2 class="card__title">No units yet</h2>
+            <p class="muted">Add a building, then post a vacant unit. Renters in {{ app.launch_area }} will see it on the map.</p>
+            <a class="btn" href="/my/listings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy</a>
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

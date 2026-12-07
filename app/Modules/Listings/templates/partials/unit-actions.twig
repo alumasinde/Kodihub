@@ -1,0 +1,14 @@
+{# Still vacant / Taken for one of the caretaker's units (design §17).
+   Same effect as replying 1 / 2 to the SMS. `back` is where the page returns to. #}
+<div class="task__actions">
+    <form method="post" action="/my/listings/{{ l.publicId }}/confirm">
+        {{ csrf_field() }}
+        <input type="hidden" name="back" value="{{ back }}">
+        <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Still vacant</button>
+    </form>
+    <form method="post" action="/my/listings/{{ l.publicId }}/taken">
+        {{ csrf_field() }}
+        <input type="hidden" name="back" value="{{ back }}">
+        <button class="btn btn--sm btn--ghost" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Taken</button>
+    </form>
+</div>

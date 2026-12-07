@@ -31,11 +31,13 @@
        on each htmx:load. Per-page <script> tags in the body never re-run after a
        boosted navigation, so components must not be loaded that way. #}
     <script type="module" src="/assets/js/boot.js"></script>
+    {% block meta %}{% endblock %}
     {% block head %}{% endblock %}
 </head>
 <body hx-boost="true">
     {% set viewer = viewer() %}
     <a class="skip-link" href="#main">Skip to content</a>
+    {% block header %}
     <header class="site-header">
         <a class="brand" href="/">
             <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
@@ -60,18 +62,6 @@
                 </div>
             </div>
             <a class="nav-link" href="/map" {% if nav_active|default('') == 'map' %}aria-current="page"{% endif %}>Map</a>
-            {% if viewer and viewer.hasPermission('building.manage') %}
-                <a class="nav-link" href="/field" {% if nav_active|default('') == 'field' %}aria-current="page"{% endif %}>Field</a>
-            {% endif %}
-            {% if viewer and viewer.hasPermission('listing.moderate') %}
-                <a class="nav-link" href="/moderation" {% if nav_active|default('') == 'moderation' %}aria-current="page"{% endif %}>Review</a>
-            {% endif %}
-            {% if viewer and viewer.hasPermission('content.manage') %}
-                <a class="nav-link" href="/admin/areas" {% if nav_active|default('') == 'content' %}aria-current="page"{% endif %}>Content</a>
-            {% endif %}
-            {% if viewer and viewer.hasPermission('admin.access') %}
-                <a class="nav-link" href="/admin" {% if nav_active|default('') == 'admin' %}aria-current="page"{% endif %}>Admin</a>
-            {% endif %}
             <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
             <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
             {% endblock %}
@@ -79,15 +69,14 @@
         <div class="header-actions">
             {% if app.whatsapp %}<a class="wa" href="https://wa.me/{{ app.whatsapp }}" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>{% endif %}
             {% if viewer %}
-                <a class="signin" href="/my/listings">{% include 'components/icon.twig' with { name: 'user' } only %} {{ viewer.firstName }}</a>
-                {% if viewer.isStaff %}<a class="signin" href="/account/security" title="Account security" aria-label="Account security">{% include 'components/icon.twig' with { name: 'key-round' } only %}</a>{% endif %}
-                <form method="post" action="/logout" class="signout">{{ csrf_field() }}<button class="signin" type="submit">Sign out</button></form>
+                {% include 'components/account-menu.twig' with { user: viewer } only %}
             {% else %}
-                <a class="signin" href="/login">Sign In</a>
+                <a class="signin signin--keep" href="/login">Sign in</a>
             {% endif %}
-            <a class="btn btn--sm" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List Your Property</a>
+            <a class="btn btn--sm" href="/list-your-property">{% include 'components/icon.twig' with { name: 'plus' } only %} List<span class="u-hide-sm">&nbsp;Your Property</span></a>
         </div>
     </header>
+    {% endblock %}
 
     {# Grows to fill the window, so the footer sits at the bottom even on short pages.
        Each page supplies its own <main> landmark inside. #}
@@ -153,7 +142,7 @@
                 <ul role="list">
                     <li><a href="/list-your-property">List your property</a></li>
                     {% if viewer %}
-                        <li><a href="/my/listings">My listings</a></li>
+                        <li><a href="{{ viewer.homePath }}">Dashboard</a></li>
                     {% else %}
                         <li><a href="/login">Sign in</a></li>
                     {% endif %}

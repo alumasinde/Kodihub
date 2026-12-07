@@ -1,25 +1,40 @@
-{% extends 'base.twig' %}
+{% extends 'app.twig' %}
 
-{% block title %}Back office · {{ app.name }}{% endblock %}
+{% block title %}Overview · {{ app.name }}{% endblock %}
 
-{% block body %}
+{% block content %}
 <main class="page">
+    {% set v = viewer() %}
     <div class="section-head">
         <div>
-            <h1 class="u-flush-head">Back office</h1>
-            <p class="muted">Accounts, moderation health and the audit trail.</p>
+            <h1 class="u-flush-head">Hello, {{ v.firstName }}</h1>
+            {% set waiting = badges|reduce((sum, n) => sum + n, 0) %}
+            <p class="muted">{{ waiting > 0 ? waiting ~ ' waiting for staff right now.' : 'Nothing waiting right now.' }}</p>
         </div>
     </div>
 
-    <div class="u-row u-gap">
-        <a class="btn" href="/admin/users">{% include 'components/icon.twig' with { name: 'user' } only %} Users</a>
-        <a class="btn" href="/admin/audit">{% include 'components/icon.twig' with { name: 'file-text' } only %} Audit log</a>
-        <a class="btn" href="/admin/areas">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Area guides</a>
-        <a class="btn" href="/admin/landmarks">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Landmarks</a>
-        <a class="btn btn--ghost" href="/moderation">{% include 'components/icon.twig' with { name: 'shield-check' } only %} Review queue</a>
+    <h2>Today</h2>
+    <div class="dash-cards">
+        {% if badges.review is defined %}
+            <a class="dash-card{% if badges.review > 0 %} dash-card--warn{% endif %}" href="/moderation">
+                <b>{{ badges.review }}</b><span>Review queue</span><small>Posts waiting and open flags</small>
+            </a>
+        {% endif %}
+        {% if badges.guides is defined %}
+            <a class="dash-card" href="/admin/areas">
+                <b>{{ badges.guides }}</b><span>Unpublished guide drafts</span><small>Saved but not live</small>
+            </a>
+        {% endif %}
+        {% if badges.field is defined %}
+            <a class="dash-card" href="/field">
+                <b>{{ badges.field }}</b><span>Field: waiting for YES</span><small>Your onboardings not yet confirmed</small>
+            </a>
+        {% endif %}
     </div>
 
-    <div class="stat-cards u-mt-4">
+    {% if counts %}
+    <h2 class="u-mt-4">Back office</h2>
+    <div class="stat-cards">
         <div class="stat-card"><small>Live listings</small><b>{{ counts.live }}</b></div>
         <a class="stat-card" href="/moderation"><small>Pending review</small><b>{{ counts.pending_review }}</b></a>
         <a class="stat-card" href="/moderation"><small>Open flags</small><b>{{ counts.open_flags }}</b></a>
@@ -28,16 +43,15 @@
         <a class="stat-card" href="/admin/users?status=suspended"><small>Suspended</small><b>{{ counts.suspended }}</b></a>
         <a class="stat-card" href="/admin/users"><small>Signups · 7d</small><b>{{ counts.signups_7d }}</b></a>
     </div>
+    {% endif %}
 
+    {% if recent is not empty %}
     <section class="card u-pad u-mt-4">
         <div class="section-head">
             <h2 class="u-flush-head">Latest audit entries</h2>
             <a class="btn btn--ghost btn--sm" href="/admin/audit">All entries {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
         </div>
-        {% if recent is empty %}
-            <p class="muted">Nothing audited yet.</p>
-        {% else %}
-            <div class="u-stack">
+        <div class="u-stack">
                 {% for row in recent %}
                     <div class="u-row">
                         <span class="muted">{{ row.created_at|date('j M H:i') }}</span>
@@ -45,7 +59,7 @@
                     </div>
                 {% endfor %}
             </div>
-        {% endif %}
     </section>
+    {% endif %}
 </main>
 {% endblock %}

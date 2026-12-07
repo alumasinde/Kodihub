@@ -13,6 +13,7 @@ import { initPointMaps } from './point-map.js';
 import { initDevUploads } from './upload.js';
 import { initGalleries } from './gallery.js';
 import { initTurnstile } from './turnstile.js';
+import './forms.js';
 
 const LEAFLET_CSS = '/assets/vendor/leaflet/1.9.4/leaflet.css';
 const LEAFLET_JS = '/assets/vendor/leaflet/1.9.4/leaflet.js';

@@ -29,7 +29,8 @@ export function initTurnstile(root) {
             if (el.dataset.boot || !el.isConnected || !window.turnstile) continue;
             el.dataset.boot = '1';
             el.innerHTML = '';
-            window.turnstile.render(el, { sitekey: el.dataset.sitekey });
+            // The id lets forms.js ask for the token before sending.
+            el.dataset.widgetId = window.turnstile.render(el, { sitekey: el.dataset.sitekey });
         }
     });
 }

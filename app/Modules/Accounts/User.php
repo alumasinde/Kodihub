@@ -56,4 +56,26 @@ final class User
     {
         return in_array($code, $this->roles, true);
     }
+
+    /** Office staff (review, content, back office) work from the staff workspace. */
+    public function isOfficeStaff(): bool
+    {
+        return $this->hasPermission('admin.access') || $this->hasPermission('listing.moderate') || $this->hasPermission('content.manage');
+    }
+
+    /**
+     * Where this account lands after sign-in (when no page asked for it) and where
+     * "Dashboard" points: the staff workspace, the field queue, or the caretaker home.
+     */
+    public function homePath(): string
+    {
+        if ($this->isOfficeStaff()) {
+            return '/admin';
+        }
+        if ($this->hasPermission('building.manage') && $this->isStaff()) {
+            return '/field';
+        }
+
+        return '/my';
+    }
 }

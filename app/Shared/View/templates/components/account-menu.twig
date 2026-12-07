@@ -1,0 +1,21 @@
+{# Signed-in account menu, public site and app layout alike. <details> opens without JS
+   and works on phones, where the old Sign in / Sign out links were hidden. #}
+<details class="account-menu">
+    <summary class="account-menu__button" aria-label="Account menu for {{ user.firstName }}">
+        <span class="account-menu__avatar" aria-hidden="true">{{ user.firstName|first|upper }}</span>
+        <span class="account-menu__name">{{ user.firstName }}</span>
+        {% include 'components/icon.twig' with { name: 'chevron-down' } only %}
+    </summary>
+    <div class="account-menu__panel">
+        <p class="account-menu__who"><b>{{ user.fullName }}</b><span class="mono">{{ user.phone.national }}</span></p>
+        <a href="{{ user.homePath }}">{% include 'components/icon.twig' with { name: 'home' } only %} Dashboard</a>
+        <a href="/my/account">{% include 'components/icon.twig' with { name: 'user' } only %} Account</a>
+        {% if user.isStaff %}
+            <a href="/account/security">{% include 'components/icon.twig' with { name: 'key-round' } only %} Account security</a>
+        {% endif %}
+        <form method="post" action="/logout">
+            {{ csrf_field() }}
+            <button type="submit">{% include 'components/icon.twig' with { name: 'log-out' } only %} Sign out</button>
+        </form>
+    </div>
+</details>

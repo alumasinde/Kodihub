@@ -1,8 +1,8 @@
-{% extends 'base.twig' %}
+{% extends 'app.twig' %}
 
 {% block title %}My listings · {{ app.name }}{% endblock %}
 
-{% block body %}
+{% block content %}
 <main class="page">
     <div class="section-head u-flush-head">
         <h2>{% include 'components/icon.twig' with { name: 'home' } only %} My listings</h2>
@@ -11,6 +11,7 @@
         </a>
     </div>
 
+    {% include 'partials/done-toast.twig' with { done: done|default(null) } only %}
     {% if saved|default('') == 'active' %}
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Your listing is live.' } only %}
     {% elseif saved|default('') == 'pending_review' %}
@@ -53,7 +54,12 @@
                                 {% if asked > 0 %}{% include 'components/badge.twig' with { label: asked ~ (asked == 1 ? ' renter' : ' renters') ~ ' asked for your number this week', tone: 'plain', icon: 'phone' } only %}{% endif %}
                             </div>
                             {% if l.statusCode == 'disputed' %}
-                                <p class="muted">We sent you an SMS: reply 1 if it is still vacant, 2 if it is taken. It stays hidden until you answer.</p>
+                                <p class="muted">Renters say it is taken, so it is hidden. Still vacant? Tap below (or reply 1 to our SMS).</p>
+                            {% elseif l.statusCode == 'active' and not l.isLive(now) %}
+                                <p class="muted">Off the map: not confirmed for 7 days. Still vacant? Tap below and it goes back on.</p>
+                            {% endif %}
+                            {% if l.statusCode in ['active', 'disputed'] %}
+                                {% include 'partials/unit-actions.twig' with { l: l, back: '/my/listings' } only %}
                             {% endif %}
                         </div>
                         <a class="btn btn--ghost btn--sm" href="{{ l.url }}">

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Renewals;
 
 use App\Modules\Accounts\UserRepository;
+use App\Modules\Listings\Listing;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Reports\ReportRepository;
 use App\Shared\Audit\AuditActor;
@@ -144,6 +145,58 @@ final class RenewalService
         }
 
         return $this->answer($renewal, $answer, 'link', $actor);
+    }
+
+    /**
+     * "Still vacant" / "Taken" pressed on the caretaker's own pages (design §17).
+     * Counts exactly like an SMS reply: if a question is out for the unit it is
+     * answered (so SMS and web never disagree, and the next unit gets asked);
+     * otherwise the listing changes directly. The caller has already checked that
+     * the caretaker owns the listing.
+     *
+     * @return self::ANSWERED|self::INACTIVE
+     */
+    public function answerFromWeb(Listing $listing, int $caretakerId, string $answer, AuditActor $actor): string
+    {
+        $listingId = $listing->id;
+        if (!in_array($answer, Renewal::ANSWERS, true)) {
+            throw new \InvalidArgumentException("Unknown renewal answer '{$answer}'.");
+        }
+
+        $open = $this->renewals->openForListing($listingId);
+        if ($open !== null) {
+            $result = $this->answer($open, $answer, 'web', $actor);
+            if ($result === self::ANSWERED || $result === self::INACTIVE) {
+                return $result;
+            }
+            // Answered elsewhere a moment ago: fall through and act on the listing as it is now.
+        }
+
+        $now = $this->clock->now();
+
+        return $this->renewals->transaction(function () use ($listing, $listingId, $caretakerId, $answer, $actor, $now): string {
+            $status = $this->renewals->lockListingStatus($listingId);
+            if ($status !== 'active' && $status !== 'disputed') {
+                return self::INACTIVE; // taken, in review, rejected…: pressing again changes nothing
+            }
+            $vacant = $answer === Renewal::VACANT;
+            if ($status === 'disputed') {
+                $this->listings->settleDispute($listingId, $vacant, $caretakerId, $now);
+            } elseif ($vacant) {
+                $this->listings->markVerified($listingId, $now);
+            } else {
+                $this->listings->setStatus($listingId, 'taken', $caretakerId, $now);
+            }
+            if ($status === 'disputed' || !$vacant) {
+                $this->reports->resolveOpen($listingId, 'taken', $caretakerId, $now);
+            }
+            $this->audit->record($vacant ? 'listing.confirmed' : 'listing.taken', 'listing', $listing->publicId, [
+                'channel' => 'web',
+                'dispute' => $status === 'disputed',
+            ], $actor);
+
+            return self::ANSWERED;
+        });
     }
 
     public function findByToken(string $token): ?Renewal

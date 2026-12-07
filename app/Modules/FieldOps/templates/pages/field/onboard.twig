@@ -1,4 +1,4 @@
-{% extends 'base.twig' %}
+{% extends 'app.twig' %}
 
 {% block title %}New onboarding · {{ app.name }}{% endblock %}
 
@@ -7,7 +7,7 @@
 <link rel="preload" href="/assets/vendor/leaflet/1.9.4/leaflet.css" as="style">
 {% endblock %}
 
-{% block body %}
+{% block content %}
 <main class="page u-page-md">
     <div class="page-nav">
         <a class="btn btn--ghost btn--sm page-nav__back" href="/field">

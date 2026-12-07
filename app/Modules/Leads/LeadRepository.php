@@ -97,6 +97,49 @@ final class LeadRepository
         return $out;
     }
 
+    /**
+     * The caretaker's Leads tab: distinct renters per listing in the last 7 and
+     * 30 days, and the 30-day split by channel. Counts only; no visitor data leaves here.
+     *
+     * @param list<int> $listingIds
+     * @return array<int, array{week: int, month: int, call: int, whatsapp: int}>
+     */
+    public function summaryPerListing(array $listingIds, DateTimeImmutable $weekAgo, DateTimeImmutable $monthAgo): array
+    {
+        if ($listingIds === []) {
+            return [];
+        }
+        $marks = [];
+        $params = ['week' => Time::toDb($weekAgo), 'month' => Time::toDb($monthAgo)];
+        foreach ($listingIds as $i => $id) {
+            $marks[] = ':id' . $i;
+            $params['id' . $i] = $id;
+        }
+        $stmt = $this->db()->prepare(
+            "SELECT e.listing_id,
+                    COUNT(DISTINCT CASE WHEN e.created_at >= :week THEN e.visitor_hash END) AS week,
+                    COUNT(DISTINCT e.visitor_hash) AS month,
+                    COUNT(DISTINCT CASE WHEN c.code = 'call' THEN e.visitor_hash END) AS calls,
+                    COUNT(DISTINCT CASE WHEN c.code = 'whatsapp' THEN e.visitor_hash END) AS whatsapp
+             FROM lead_events e JOIN " . LookupTable::LEAD_CHANNELS . ' c ON c.id = e.channel_id
+             WHERE e.listing_id IN (' . implode(',', $marks) . ') AND e.created_at >= :month
+             GROUP BY e.listing_id'
+        );
+        $stmt->execute($params);
+
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[(int) $row['listing_id']] = [
+                'week' => (int) $row['week'],
+                'month' => (int) $row['month'],
+                'call' => (int) $row['calls'],
+                'whatsapp' => (int) $row['whatsapp'],
+            ];
+        }
+
+        return $out;
+    }
+
     private function db(): PDO
     {
         if ($this->db instanceof Closure) {

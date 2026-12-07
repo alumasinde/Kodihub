@@ -1,0 +1,7 @@
+{% if done == 'confirmed' %}
+    {% include 'components/toast.twig' with { tone: 'ok', message: 'Confirmed. It stays on the map for another 7 days.' } only %}
+{% elseif done == 'taken' %}
+    {% include 'components/toast.twig' with { tone: 'ok', message: 'Marked taken. It is off the map.' } only %}
+{% elseif done == 'unchanged' %}
+    {% include 'components/toast.twig' with { tone: 'warn', message: 'No change: that unit is not on the map any more.' } only %}
+{% endif %}

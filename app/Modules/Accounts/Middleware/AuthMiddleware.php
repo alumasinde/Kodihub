@@ -68,7 +68,13 @@ final class AuthMiddleware implements Middleware
 
         $request->withAttribute('user', $user)->withAttribute('user_id', $user->id);
 
-        return $next($request);
+        $response = $next($request);
+        if ($this->required) {
+            // Account pages: never cached by browsers or proxies, never indexed (design §17).
+            $response->withHeader('Cache-Control', 'no-store')->withHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+
+        return $response;
     }
 
     private function resolve(Session $session): ?User

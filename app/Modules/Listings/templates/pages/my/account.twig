@@ -1,0 +1,39 @@
+{% extends 'app.twig' %}
+
+{% block title %}Account · {{ app.name }}{% endblock %}
+
+{% block content %}
+<main class="page u-page-sm">
+    <h1>Account</h1>
+
+    {% if done == 'signed-out' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Other devices are signed out.' } only %}
+    {% elseif done == 'none' %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'No other devices were signed in.' } only %}
+    {% endif %}
+
+    <div class="card u-pad">
+        <p><b>Name</b> {{ account.fullName }}</p>
+        <p><b>Phone</b> <span class="mono">{{ account.phone.national }}</span></p>
+        {% if account.email %}<p><b>Email</b> {{ account.email }}</p>{% endif %}
+        <p class="muted">To change your name or number, contact us: the number is how we confirm your units.</p>
+    </div>
+
+    <section class="card u-pad u-mt-4">
+        <h2 class="u-flush-head">Devices</h2>
+        <p>Signed in on <b>{{ devices }}</b> {{ devices == 1 ? 'device' : 'devices' }}, this one included.</p>
+        <form method="post" action="/my/account/sign-out-others">
+            {{ csrf_field() }}
+            <button class="btn btn--ghost" type="submit" {% if devices <= 1 %}disabled{% endif %}>{% include 'components/icon.twig' with { name: 'log-out' } only %} Sign out other devices</button>
+        </form>
+    </section>
+
+    {% if account.isStaff %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">Sign-in security</h2>
+            <p>Email and password, and your authenticator.</p>
+            <a class="btn btn--ghost" href="/account/security">{% include 'components/icon.twig' with { name: 'key-round' } only %} Account security</a>
+        </section>
+    {% endif %}
+</main>
+{% endblock %}

@@ -1,10 +1,10 @@
-{% extends 'base.twig' %}
+{% extends 'app.twig' %}
 
 {% block title %}{{ building ? 'Edit' : 'Add' }} building · {{ app.name }}{% endblock %}
 
 {% set nav_active = 'properties' %}
 
-{% block body %}
+{% block content %}
 <main class="page u-page-md">
     <h2>{% include 'components/icon.twig' with { name: 'building-2' } only %} {{ building ? 'Edit ' ~ building.name : 'Add building' }}</h2>
 
