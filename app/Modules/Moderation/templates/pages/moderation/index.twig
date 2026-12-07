@@ -1,0 +1,77 @@
+{% extends 'base.twig' %}
+
+{% block title %}Review queue · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Review queue</h1>
+            <p class="muted">Probation listings wait here. Approving goes live and earns the poster trust; rejecting costs it.</p>
+        </div>
+    </div>
+
+    {% if done == 'approved' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Approved — the listing is live.' } only %}
+    {% elseif done == 'rejected' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Rejected — the listing is off the map and the poster was told.' } only %}
+    {% endif %}
+
+    {% if queue is empty %}
+        <div class="empty-state">
+            {% include 'components/icon.twig' with { name: 'circle-check' } only %}
+            <p>Nothing waiting for review.</p>
+        </div>
+    {% else %}
+        <div class="u-stack">
+            {% for q in queue %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        {% if q.photo %}
+                            <img src="/files/{{ q.photo|replace({'.webp': '_thumb.webp'}) }}" alt="" width="120" height="90" loading="lazy">
+                        {% endif %}
+                        <div class="u-grow">
+                            <h3 class="card__title">
+                                <a href="/l/{{ q.public_id }}">{{ q.category }} · {{ q.building }}</a>
+                            </h3>
+                            <p class="card__meta">
+                                {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ q.area }}
+                                · <span class="mono">KSh {{ q.rent|number_format(0, '.', ',') }}/mo</span>
+                                {% if q.floor %}· floor {{ q.floor }}{% endif %}
+                            </p>
+                            <p class="card__meta">
+                                Posted {{ q.created_at|date('j M, H:i') }} UTC by
+                                {{ q.first_name is not null ? q.first_name ~ ' ' ~ q.last_name ~ ' · ' ~ q.phone_e164 : 'an unknown account' }}
+                            </p>
+                            <div class="card__badges">
+                                {% include 'components/badge.twig' with { label: 'Trust ' ~ (q.trust_score|default(0)), tone: 'plain', icon: 'shield-check' } only %}
+                                {% for f in flags[q.id]|default([]) %}
+                                    {% if f.code == 'duplicate' %}
+                                        {% include 'components/badge.twig' with { label: 'Duplicate: ' ~ (f.detail|default('')), tone: 'danger', icon: 'flag' } only %}
+                                    {% elseif f.code == 'photo_reuse' %}
+                                        {% include 'components/badge.twig' with { label: 'Reused photo: ' ~ (f.detail|default('')), tone: 'danger', icon: 'image' } only %}
+                                    {% else %}
+                                        {% include 'components/badge.twig' with { label: f.code ~ (f.detail ? ': ' ~ f.detail : ''), tone: 'warn', icon: 'flag' } only %}
+                                    {% endif %}
+                                {% endfor %}
+                            </div>
+                            {% if q.description %}<p class="muted">{{ q.description|slice(0, 240) }}</p>{% endif %}
+                        </div>
+                    </div>
+                    <div class="u-row u-gap">
+                        <form method="post" action="/moderation/listings/{{ q.public_id }}/approve">
+                            {{ csrf_field() }}
+                            <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Approve</button>
+                        </form>
+                        <form method="post" action="/moderation/listings/{{ q.public_id }}/reject">
+                            {{ csrf_field() }}
+                            <input type="text" name="note" maxlength="255" placeholder="Reason (optional)" aria-label="Rejection reason">
+                            <button class="btn btn--sm btn--danger" type="submit">{% include 'components/icon.twig' with { name: 'x' } only %} Reject</button>
+                        </form>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

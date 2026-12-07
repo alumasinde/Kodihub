@@ -41,6 +41,10 @@ use App\Modules\Listings\Http\ListingsController;
 use App\Modules\Listings\Http\MyListingsController;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Moderation\DuplicateGuard;
+use App\Modules\Moderation\Http\ModerationController;
+use App\Modules\Moderation\ModerationRepository;
+use App\Modules\Moderation\ModerationService;
 use App\Modules\Leads\Http\RevealController;
 use App\Modules\Leads\LeadRepository;
 use App\Modules\Leads\LeadService;
@@ -836,6 +840,7 @@ return [
         return new ListingService(
             $c->get('listings.repository'),
             $c->get('uploads.repository'),
+            $c->get('moderation.duplicates'),
             $c->get('lookups'),
             $c->get('public_id'),
             $c->get('audit'),
@@ -1019,6 +1024,40 @@ return [
 
         return new RevealController($c->get('view'), $c->get('leads.service'), $c->get('listings.repository'), $c->get('hasher'), $clock);
     },
+
+    // ---- Moderation (design §8 anti-fraud: probation queue, content filter, duplicates) ---
+
+    'moderation.repository' => static function (Container $c): ModerationRepository {
+        return new ModerationRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'moderation.duplicates' => static fn (Container $c): DuplicateGuard => new DuplicateGuard($c->get('moderation.repository')),
+
+    'moderation.service' => static function (Container $c): ModerationService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new ModerationService(
+            $c->get('moderation.repository'),
+            $c->get('listings.repository'),
+            $c->get('accounts.users'),
+            $c->get('notifications'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    'controller.moderation' => static fn (Container $c): ModerationController => new ModerationController(
+        $c->get('view'),
+        $c->get('moderation.repository'),
+        $c->get('moderation.service'),
+        $c->get('hasher'),
+    ),
 
     'controller.system' => static function (Container $c): SystemController {
         return new SystemController($c->get('view'));

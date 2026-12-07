@@ -62,6 +62,9 @@
             {% if viewer and viewer.hasPermission('building.manage') %}
                 <a class="nav-link" href="/field" {% if nav_active|default('') == 'field' %}aria-current="page"{% endif %}>Field</a>
             {% endif %}
+            {% if viewer and viewer.hasPermission('listing.moderate') %}
+                <a class="nav-link" href="/moderation" {% if nav_active|default('') == 'moderation' %}aria-current="page"{% endif %}>Review</a>
+            {% endif %}
             <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
             <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
             {% endblock %}

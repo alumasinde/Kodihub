@@ -202,7 +202,7 @@ final class ListingsController
         return $preview ? $response->withHeader('Cache-Control', 'private, no-store') : $response;
     }
 
-    /** The poster, the building's caretaker, or a moderator (listing.verify). */
+    /** The poster, the building's caretaker, or staff who verify/moderate listings. */
     private function canPreview(mixed $user, Listing $listing, ?Building $building): bool
     {
         if (!$user instanceof User) {
@@ -211,7 +211,8 @@ final class ListingsController
 
         return $user->id === $listing->postedBy
             || ($building !== null && $user->id === $building->caretakerUserId)
-            || $user->hasPermission('listing.verify');
+            || $user->hasPermission('listing.verify')
+            || $user->hasPermission('listing.moderate');
     }
 
     /**

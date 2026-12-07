@@ -60,7 +60,7 @@ trait ListingFixtures
         }
         if ($this->fxListingIds !== []) {
             $ids = implode(',', $this->fxListingIds);
-            foreach (['renewals', 'reports', 'lead_events', 'listing_photos', 'listings'] as $table) {
+            foreach (['renewals', 'reports', 'lead_events', 'moderation_flags', 'listing_photos', 'listings'] as $table) {
                 $column = $table === 'listings' ? 'id' : 'listing_id';
                 $db->exec("DELETE FROM {$table} WHERE {$column} IN ({$ids})");
             }
@@ -69,6 +69,7 @@ trait ListingFixtures
             $db->exec('DELETE FROM buildings WHERE id IN (' . implode(',', $this->fxBuildingIds) . ')');
         }
         foreach ($this->fxPhones as $phone) {
+            $db->prepare('DELETE us FROM upload_sessions us JOIN users u ON u.id = us.user_id WHERE u.phone_e164 = :p')->execute(['p' => $phone]);
             $db->prepare('DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.phone_e164 = :p')->execute(['p' => $phone]);
             $db->prepare('DELETE FROM users WHERE phone_e164 = :p')->execute(['p' => $phone]);
         }

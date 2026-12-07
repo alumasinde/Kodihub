@@ -16,6 +16,8 @@ use App\Modules\Listings\ListingData;
 use App\Modules\Listings\ListingFilter;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Moderation\DuplicateGuard;
+use App\Modules\Moderation\ModerationRepository;
 use App\Modules\Seo\AreaRepository;
 use App\Modules\Seo\SeoPage;
 use App\Modules\Seo\SeoPageRepository;
@@ -295,6 +297,7 @@ final class SeoDatabaseTest extends DatabaseTestCase
         $listing = (new ListingService(
             $this->listings,
             new UploadRepository($this->db(), $this->lookups($this->db())),
+            new DuplicateGuard(new ModerationRepository($this->db())),
             $this->lookups($this->db()),
             new PublicId($this->clock),
             $this->audit($this->db(), $this->clock),

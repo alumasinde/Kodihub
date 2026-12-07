@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Listings;
 
 use App\Core\Http\HttpException;
+use App\Modules\Moderation\ContentFilter;
 use App\Shared\Lookups\LookupService;
 use App\Shared\Lookups\LookupTable;
 use App\Shared\Support\PublicId;
@@ -76,9 +77,9 @@ final class ListingData
 
         $description = trim((string) ($input['description'] ?? ''));
         $description = $description === '' ? null : mb_substr($description, 0, 2000);
-        // Anti-fraud #3: no phones or links in descriptions. The full content filter lands in M16.
-        if ($description !== null && self::hasContactInfo($description)) {
-            throw HttpException::badRequest('Descriptions cannot contain phone numbers or links.');
+        // Anti-fraud #3 (M16): no contact details or scam wording in descriptions.
+        if ($description !== null && ($rejection = ContentFilter::check($description)) !== null) {
+            throw HttpException::badRequest($rejection);
         }
 
         $photoIds = [];
@@ -107,13 +108,6 @@ final class ListingData
             $description,
             $photoIds,
         );
-    }
-
-    /** Phone-shaped runs (07…, +254…) or URLs. */
-    private static function hasContactInfo(string $text): bool
-    {
-        return preg_match('/(\+?254|0)\s?7\d{2}[\s-]?\d{3}[\s-]?\d{3}/', $text) === 1
-            || preg_match('#(https?://|www\.)#i', $text) === 1;
     }
 
     private static function money(mixed $value, string $field, bool $optional = false): int

@@ -7,6 +7,7 @@ namespace App\Modules\Listings;
 use App\Core\Http\HttpException;
 use App\Modules\Accounts\User;
 use App\Modules\Buildings\Building;
+use App\Modules\Moderation\DuplicateGuard;
 use App\Modules\Seo\Slug;
 use App\Shared\Audit\AuditActor;
 use App\Shared\Audit\AuditLogger;
@@ -22,7 +23,8 @@ use App\Shared\Support\PublicId;
  *
  * Status rules (design §8): a field-verified post goes straight to 'active'; every
  * other post lands in 'pending_review' until moderation (M16) or a renewal proves
- * it. last_verified_at stamps when it went live.
+ * it. Duplicate checks can also push a trusted post back into review.
+ * last_verified_at stamps when it went live.
  */
 final class ListingService
 {
@@ -35,6 +37,7 @@ final class ListingService
     public function __construct(
         private readonly ListingRepository $listings,
         private readonly UploadRepository $uploads,
+        private readonly DuplicateGuard $duplicates,
         private readonly LookupService $lookups,
         private readonly PublicId $publicIds,
         private readonly AuditLogger $audit,
@@ -57,10 +60,33 @@ final class ListingService
                 $this->assertUnderDailyCap($actor, $status === 'pending_review', $now);
             }
             $categoryId = $this->lookups->id(LookupTable::PROPERTY_CATEGORIES, $data->categoryCode);
+
+            // Anti-fraud #4 (M16): another account's identical unit or reused
+            // photos push this post into the review queue.
+            $flags = [];
+            if (($dup = $this->duplicates->duplicate($building->id, $categoryId, $data->rent, $data->floor, $actor->id)) !== null) {
+                $flags[] = ['duplicate', 'Matches ' . $dup];
+            }
+
             $listing = $this->listings->create(
                 $this->publicIds->generate(), $building->id, $categoryId, $status, $data, $actor->id, $now, $fieldVerified,
             );
-            $this->attachPhotos($listing->id, $actor->id, $data->photoIds, $now);
+            $phashes = $this->attachPhotos($listing->id, $actor->id, $data->photoIds, $now);
+            if (($reuse = $this->duplicates->photoReuse($phashes, $actor->id)) !== null) {
+                $flags[] = ['photo_reuse', 'Same photo as ' . $reuse];
+            }
+            if ($flags !== []) {
+                if ($status === 'active') {
+                    $status = 'pending_review';
+                    $this->listings->setStatus($listing->id, $status, $actor->id, $now);
+                }
+                foreach ($flags as [$code, $detail]) {
+                    $this->duplicates->flag($listing->id, $code, $detail, $now);
+                }
+                $this->audit->record('listing.flagged', 'listing', $listing->publicId, [
+                    'flags' => array_column($flags, 0),
+                ], $auditActor);
+            }
             $this->audit->record('listing.created', 'listing', $listing->publicId, [
                 'building_id' => $building->id,
                 'category' => $data->categoryCode,
@@ -73,10 +99,15 @@ final class ListingService
         });
     }
 
-    /** Ready uploads from photos[] — must belong to the actor and be unattached. */
-    /** @param list<string> $photoIds */
-    public function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now): void
+    /**
+     * Ready uploads from photos[] — must belong to the actor and be unattached.
+     *
+     * @param list<string> $photoIds
+     * @return list<string> The attached photos' perceptual hashes (for the reuse check).
+     */
+    public function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now): array
     {
+        $phashes = [];
         $sort = 0;
         foreach ($photoIds as $publicId) {
             $upload = $this->uploads->find($publicId);
@@ -89,7 +120,12 @@ final class ListingService
                 $upload->bytes, $upload->phash, $upload->gpsLat, $upload->gpsLng, $sort++, $now,
             );
             $this->uploads->markAttached($upload->id, $now);
+            if ($upload->phash !== null) {
+                $phashes[] = $upload->phash;
+            }
         }
+
+        return $phashes;
     }
 
     /**

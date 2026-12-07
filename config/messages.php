@@ -9,6 +9,8 @@ return [
     'consent' => '{app.name}: {agent} added you as caretaker for {building}. Reply YES to manage it and get vacancy checks, or STOP to opt out.',
     'renewal_check' => '{app.name}: Is the {unit} still vacant? Reply 1 = Yes, 2 = Taken. Or tap {link}',
     'dispute_check' => '{app.name}: renters say the {unit} is taken, so it is hidden. Reply 1 = still vacant, 2 = taken. Or tap {link}',
+    'listing_rejected' => '{app.name}: your {unit} listing was not approved{reason}. Fix it and post again.',
+    'moderation_alert' => '{app.name}: {name} ({phone}) was auto-suspended — a rejected listing left their trust at 0.',
     'help' => '{app.name}: reply 1 = still vacant, 2 = taken, STOP = no more messages.',
     'opt_out' => '{app.name}: you are opted out. Reply START to opt back in.',
     'opt_in' => '{app.name}: you will get messages again. Reply STOP to opt out.',

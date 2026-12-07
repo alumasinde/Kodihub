@@ -108,6 +108,40 @@ final class UserRepository
             ->execute(['now' => Time::toDb($now), 'now2' => Time::toDb($now), 'by' => $byUserId, 'id' => $userId]);
     }
 
+    /** An approved listing earns trust (design §8 probation), capped so trust stays a small buffer. */
+    public function raiseTrust(int $userId, int $by, int $cap, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE users SET trust_score = LEAST(trust_score + :by, :cap), updated_at = :now WHERE id = :id'
+        )->execute(['by' => $by, 'cap' => $cap, 'now' => Time::toDb($now), 'id' => $userId]);
+    }
+
+    /**
+     * Reachable staff carrying a permission — e.g. everyone who may moderate, for
+     * suspension alerts (design §8 #5).
+     *
+     * @return list<array{id: int, phone: string}>
+     */
+    public function staffWithPermission(string $permission): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT DISTINCT u.id, u.phone_e164 FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+             WHERE p.code = :perm
+               AND u.suspended_at IS NULL AND u.deleted_at IS NULL AND u.phone_verified_at IS NOT NULL'
+        );
+        $stmt->execute(['perm' => $permission]);
+
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[] = ['id' => (int) $row['id'], 'phone' => (string) $row['phone_e164']];
+        }
+
+        return $out;
+    }
+
     /** Disputes and viewing-fee reports cost trust (design §12.5). Floors at 0: the column is unsigned. */
     public function lowerTrust(int $userId, int $by, DateTimeImmutable $now): void
     {
