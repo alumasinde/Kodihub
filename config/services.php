@@ -41,10 +41,16 @@ use App\Modules\Listings\Http\ListingsController;
 use App\Modules\Listings\Http\MyListingsController;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Leads\Http\RevealController;
+use App\Modules\Leads\LeadRepository;
+use App\Modules\Leads\LeadService;
 use App\Modules\Renewals\Http\RenewalController;
 use App\Modules\Renewals\RenewalInboundRouter;
 use App\Modules\Renewals\RenewalRepository;
 use App\Modules\Renewals\RenewalService;
+use App\Modules\Reports\Http\ReportController;
+use App\Modules\Reports\ReportRepository;
+use App\Modules\Reports\ReportService;
 use App\Modules\Seo\AreaRepository;
 use App\Modules\Seo\Http\SeoController;
 use App\Modules\Seo\SeoPageRepository;
@@ -848,7 +854,6 @@ return [
             $c->get('seo.areas'),
             $c->get('seo.vocabulary'),
             $c->get('lookups'),
-            $c->get('hasher'),
             $c->get('clock'),
             $config->string('app.map.center', '-1.2085,36.7880'),
             $config->string('app.map.tile_url'),
@@ -866,6 +871,7 @@ return [
             $c->get('lookups'),
             $c->get('hasher'),
             $c->get('clock'),
+            $c->get('leads.repository'),
         );
     },
 
@@ -952,6 +958,7 @@ return [
         return new RenewalService(
             $c->get('renewals.repository'),
             $c->get('listings.repository'),
+            $c->get('reports.repository'),
             $c->get('accounts.users'),
             $c->get('notifications'),
             $c->get('audit'),
@@ -970,6 +977,47 @@ return [
 
     'controller.renewals' => static function (Container $c): RenewalController {
         return new RenewalController($c->get('view'), $c->get('renewals.service'), $c->get('hasher'));
+    },
+
+    'reports.repository' => static function (Container $c): ReportRepository {
+        return new ReportRepository(static fn (): PDO => $c->get('db'), $c->get('lookups'));
+    },
+
+    'reports.service' => static function (Container $c): ReportService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new ReportService(
+            $c->get('reports.repository'),
+            $c->get('listings.repository'),
+            $c->get('accounts.users'),
+            $c->get('renewals.service'),
+            $c->get('lookups'),
+            $c->get('audit'),
+            $clock,
+        );
+    },
+
+    'controller.reports' => static function (Container $c): ReportController {
+        return new ReportController($c->get('view'), $c->get('reports.service'), $c->get('listings.repository'), $c->get('hasher'));
+    },
+
+    'leads.repository' => static function (Container $c): LeadRepository {
+        return new LeadRepository(static fn (): PDO => $c->get('db'), $c->get('lookups'));
+    },
+
+    'leads.service' => static function (Container $c): LeadService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new LeadService($c->get('leads.repository'), $clock);
+    },
+
+    'controller.leads' => static function (Container $c): RevealController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new RevealController($c->get('view'), $c->get('leads.service'), $c->get('listings.repository'), $c->get('hasher'), $clock);
     },
 
     'controller.system' => static function (Container $c): SystemController {

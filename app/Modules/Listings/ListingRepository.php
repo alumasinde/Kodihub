@@ -38,7 +38,7 @@ final class ListingRepository
             . 'c.code AS category_code, c.label AS category_label, k.code AS kind_code,
             s.code AS status_code, l.floor, l.rent, l.deposit_months, l.water_deposit, l.power_deposit,
             l.agent_fee, l.viewing_fee, pt.code AS power_type_code, l.has_three_phase, l.frontage_m,
-            l.description, l.posted_by, l.last_verified_at, l.field_verified_at,
+            l.description, l.posted_by, l.last_verified_at, l.field_verified_at, l.viewing_fee_reported_at,
             (SELECT p.storage_key FROM listing_photos p WHERE p.listing_id = l.id
               ORDER BY p.sort_order, p.id LIMIT 1) AS first_photo';
     }
@@ -90,7 +90,7 @@ final class ListingRepository
             $where[] = 'l.agent_fee = 0';
         }
         if ($filter->freeViewingOnly) {
-            $where[] = 'l.viewing_fee = 0';
+            $where[] = 'l.viewing_fee = 0 AND l.viewing_fee_reported_at IS NULL';
         }
         if ($filter->areaIds !== null && $filter->areaIds !== []) {
             $marks = [];
@@ -258,6 +258,44 @@ final class ListingRepository
             ->execute(['at' => Time::toDb($at), 'id' => $listingId]);
     }
 
+    /** Two "taken" reports (M14): hidden from the map until the caretaker answers. */
+    public function markDisputed(int $listingId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE listings SET status_id = :status, disputed_at = :at, updated_at = :now WHERE id = :id'
+        )->execute([
+            'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, 'disputed'),
+            'at' => Time::toDb($now),
+            'now' => Time::toDb($now),
+            'id' => $listingId,
+        ]);
+    }
+
+    /** The caretaker answered the dispute: back to active and confirmed now, or taken. */
+    public function settleDispute(int $listingId, bool $stillVacant, ?int $actorId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE listings SET status_id = :status, disputed_at = NULL, updated_at = :now, updated_by = :actor'
+            . ($stillVacant ? ', last_verified_at = :verified' : '') . ' WHERE id = :id'
+        )->execute([
+            'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, $stillVacant ? 'active' : 'taken'),
+            'now' => Time::toDb($now),
+            'actor' => $actorId,
+            'id' => $listingId,
+        ] + ($stillVacant ? ['verified' => Time::toDb($now)] : []));
+    }
+
+    /** A renter reported a viewing fee: the Free viewing badge goes. True only the first time. */
+    public function flagViewingFee(int $listingId, DateTimeImmutable $now): bool
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE listings SET viewing_fee_reported_at = :at WHERE id = :id AND viewing_fee_reported_at IS NULL'
+        );
+        $stmt->execute(['at' => Time::toDb($now), 'id' => $listingId]);
+
+        return $stmt->rowCount() === 1;
+    }
+
     /**
      * Serialises one poster's concurrent posts: call inside the create transaction,
      * before counting, so two parallel requests cannot both pass the daily cap.
@@ -310,48 +348,6 @@ final class ListingRepository
         ]);
     }
 
-    /** A renter asked for the caretaker's number (design §8: logged, never in HTML). */
-    public function recordLead(int $listingId, string $channelCode, string $visitorHash, DateTimeImmutable $now): void
-    {
-        $this->db()->prepare(
-            'INSERT INTO lead_events (listing_id, channel_id, visitor_hash, created_at) VALUES (:l, :c, :v, :now)'
-        )->execute([
-            'l' => $listingId,
-            'c' => $this->lookups->id(LookupTable::LEAD_CHANNELS, $channelCode),
-            'v' => $visitorHash,
-            'now' => Time::toDb($now),
-        ]);
-    }
-
-    /** A renter reported a problem (the two-report dispute lands in M14). */
-    public function recordReport(int $listingId, string $reasonCode, string $visitorHash, ?string $note, DateTimeImmutable $now): void
-    {
-        $this->db()->prepare(
-            'INSERT INTO reports (listing_id, reason_id, visitor_hash, note, created_at) VALUES (:l, :r, :v, :n, :now)'
-        )->execute([
-            'l' => $listingId,
-            'r' => $this->lookups->id(LookupTable::REPORT_REASONS, $reasonCode),
-            'v' => $visitorHash,
-            'n' => $note === null ? null : mb_substr($note, 0, 500),
-            'now' => Time::toDb($now),
-        ]);
-    }
-
-    /** The caretaker's phone — only fetched on an explicit, rate-limited reveal. */
-    public function caretakerPhone(Listing $listing): ?string
-    {
-        $stmt = $this->db()->prepare(
-            'SELECT u.phone_e164 FROM listings l
-             JOIN buildings b ON b.id = l.building_id
-             JOIN users u ON u.id = b.caretaker_user_id
-             WHERE l.id = :id AND u.deleted_at IS NULL AND u.suspended_at IS NULL'
-        );
-        $stmt->execute(['id' => $listing->id]);
-        $phone = $stmt->fetchColumn();
-
-        return is_string($phone) && $phone !== '' ? $phone : null;
-    }
-
     private function find(int $id): ?Listing
     {
         $stmt = $this->db()->prepare('SELECT ' . $this->columns() . ' ' . self::FROM . ' WHERE l.id = :id AND l.deleted_at IS NULL');
@@ -395,6 +391,7 @@ final class ListingRepository
             isset($row['field_verified_at']) ? Time::fromDb((string) $row['field_verified_at']) : null,
             // The list/map card only needs the cover, which the SELECT already carries (no N+1).
             $withPhotos ? $this->photoKeys($id) : (isset($row['first_photo']) ? [(string) $row['first_photo']] : []),
+            isset($row['viewing_fee_reported_at']) ? Time::fromDb((string) $row['viewing_fee_reported_at']) : null,
         );
     }
 

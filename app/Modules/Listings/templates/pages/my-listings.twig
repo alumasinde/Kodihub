@@ -41,13 +41,20 @@
                                     {% include 'components/badge.twig' with { label: l.verifiedAgo(now), tone: 'verified', icon: 'circle-check' } only %}
                                 {% elseif l.statusCode == 'pending_review' %}
                                     {% include 'components/badge.twig' with { label: 'In review', tone: 'warn', icon: 'clock' } only %}
+                                {% elseif l.statusCode == 'disputed' %}
+                                    {% include 'components/badge.twig' with { label: 'Hidden: renters say it is taken', tone: 'danger', icon: 'triangle-alert' } only %}
                                 {% elseif l.statusCode == 'taken' %}
                                     {% include 'components/badge.twig' with { label: 'Taken', tone: 'plain', icon: 'check' } only %}
                                 {% else %}
                                     {% include 'components/badge.twig' with { label: l.statusCode, tone: 'plain', icon: 'clock' } only %}
                                 {% endif %}
                                 {% if l.direct %}{% include 'components/badge.twig' with { label: 'Direct deal', tone: 'ok', icon: 'handshake' } only %}{% endif %}
+                                {% set asked = renters[l.id]|default(0) %}
+                                {% if asked > 0 %}{% include 'components/badge.twig' with { label: asked ~ (asked == 1 ? ' renter' : ' renters') ~ ' asked for your number this week', tone: 'plain', icon: 'phone' } only %}{% endif %}
                             </div>
+                            {% if l.statusCode == 'disputed' %}
+                                <p class="muted">We sent you an SMS: reply 1 if it is still vacant, 2 if it is taken. It stays hidden until you answer.</p>
+                            {% endif %}
                         </div>
                         <a class="btn btn--ghost btn--sm" href="{{ l.url }}">
                             {% include 'components/icon.twig' with { name: 'external-link' } only %} View

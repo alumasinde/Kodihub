@@ -17,6 +17,7 @@ use App\Modules\Renewals\Renewal;
 use App\Modules\Renewals\RenewalInboundRouter;
 use App\Modules\Renewals\RenewalRepository;
 use App\Modules\Renewals\RenewalService;
+use App\Modules\Reports\ReportRepository;
 use App\Modules\Seo\AreaRepository;
 use App\Shared\Audit\AuditActor;
 use App\Shared\Lookups\LookupTable;
@@ -264,6 +265,7 @@ final class RenewalsDatabaseTest extends DatabaseTestCase
         return new RenewalService(
             $this->renewals,
             $this->listings,
+            new ReportRepository($this->db(), $this->lookups($this->db())),
             $this->users,
             $this->notifications($this->db(), $this->clock, $this->notifRepo, $cap),
             $this->audit($this->db(), $this->clock),

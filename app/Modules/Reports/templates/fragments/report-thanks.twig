@@ -1,0 +1,8 @@
+{# Report result, swapped into the report dialog. Params: outcome (recorded|duplicate|disputed) #}
+{% if outcome == 'duplicate' %}
+    {% include 'components/toast.twig' with { tone: 'ok', message: 'You already reported this listing. Thanks, our team has it.' } only %}
+{% elseif outcome == 'disputed' %}
+    {% include 'components/toast.twig' with { tone: 'ok', message: 'Thanks. Other renters said the same, so the listing is hidden until the caretaker confirms.' } only %}
+{% else %}
+    {% include 'components/toast.twig' with { tone: 'ok', message: 'Thanks, our team will check this listing.' } only %}
+{% endif %}

@@ -33,14 +33,25 @@ final class RenewalRepository
         JOIN ' . LookupTable::LISTING_STATUSES . ' s ON s.id = l.status_id
         LEFT JOIN ' . LookupTable::RENEWAL_ANSWERS . ' ra ON ra.id = r.answer_id';
 
-    /** Listing + caretaker in good standing, confirmed inside [give_up, ask_before], not asked this cycle. */
+    /**
+     * Listing + caretaker in good standing, and either
+     *  - active, confirmed inside [give_up, ask_before] and not asked since that confirmation, or
+     *  - disputed (two "taken" reports, M14) and not asked since the dispute.
+     */
     private const DUE = 'FROM listings l
-        JOIN ' . LookupTable::LISTING_STATUSES . " s ON s.id = l.status_id AND s.code = 'active'
+        JOIN ' . LookupTable::LISTING_STATUSES . " s ON s.id = l.status_id
         JOIN buildings b ON b.id = l.building_id AND b.deleted_at IS NULL
         JOIN users u ON u.id = b.caretaker_user_id AND u.deleted_at IS NULL AND u.suspended_at IS NULL
-        WHERE l.deleted_at IS NULL
-          AND l.last_verified_at <= :ask_before AND l.last_verified_at >= :give_up
-          AND NOT EXISTS (SELECT 1 FROM renewals r WHERE r.listing_id = l.id AND r.sent_at > l.last_verified_at)";
+        WHERE l.deleted_at IS NULL AND (
+            (s.code = 'active'
+              AND l.last_verified_at <= :ask_before AND l.last_verified_at >= :give_up
+              AND NOT EXISTS (SELECT 1 FROM renewals r WHERE r.listing_id = l.id AND r.sent_at > l.last_verified_at))
+            OR (s.code = 'disputed' AND l.disputed_at IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM renewals rd WHERE rd.listing_id = l.id AND rd.sent_at >= l.disputed_at))
+        )";
+
+    /** Listing statuses a question can still be answered for. */
+    public const OPEN_STATUSES = "'active', 'disputed'";
 
     /** @param PDO|Closure(): PDO $db */
     public function __construct(
@@ -57,10 +68,10 @@ final class RenewalRepository
     public function dueCaretakers(DateTimeImmutable $askBefore, DateTimeImmutable $giveUp, DateTimeImmutable $openSince, int $limit): array
     {
         $stmt = $this->db()->prepare(
-            'SELECT b.caretaker_user_id, MIN(l.last_verified_at) AS oldest ' . self::DUE . '
+            'SELECT b.caretaker_user_id, MAX(s.code = \'disputed\') AS has_dispute, MIN(l.last_verified_at) AS oldest ' . self::DUE . '
                AND NOT EXISTS (' . $this->openFor('b.caretaker_user_id') . ')
              GROUP BY b.caretaker_user_id
-             ORDER BY oldest, b.caretaker_user_id
+             ORDER BY has_dispute DESC, oldest, b.caretaker_user_id
              LIMIT ' . max(1, $limit)
         );
         $stmt->execute([
@@ -72,12 +83,12 @@ final class RenewalRepository
         return array_values(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
     }
 
-    /** This caretaker's next due listing (oldest confirmation first). */
+    /** This caretaker's next due listing: disputes first, then the oldest confirmation. */
     public function nextDueListing(int $caretakerId, DateTimeImmutable $askBefore, DateTimeImmutable $giveUp): ?int
     {
         $stmt = $this->db()->prepare(
             'SELECT l.id ' . self::DUE . ' AND b.caretaker_user_id = :caretaker
-             ORDER BY l.last_verified_at, l.id LIMIT 1'
+             ORDER BY s.code = \'disputed\' DESC, l.last_verified_at, l.id LIMIT 1'
         );
         $stmt->execute([
             'ask_before' => Time::toDb($askBefore),
@@ -104,7 +115,7 @@ final class RenewalRepository
             self::SELECT . '
              JOIN users u ON u.id = b.caretaker_user_id
              WHERE u.phone_e164 = :phone AND r.answered_at IS NULL AND r.sent_at > :open_since
-               AND l.deleted_at IS NULL AND s.code = \'active\'
+               AND l.deleted_at IS NULL AND s.code IN (' . self::OPEN_STATUSES . ')
              ORDER BY r.sent_at DESC, r.id DESC LIMIT 1'
         );
         $stmt->execute(['phone' => $phoneE164, 'open_since' => Time::toDb($openSince)]);
@@ -191,7 +202,7 @@ final class RenewalRepository
     {
         return 'SELECT 1 FROM renewals ro
             JOIN listings lo ON lo.id = ro.listing_id AND lo.deleted_at IS NULL
-            JOIN ' . LookupTable::LISTING_STATUSES . " so ON so.id = lo.status_id AND so.code = 'active'
+            JOIN ' . LookupTable::LISTING_STATUSES . ' so ON so.id = lo.status_id AND so.code IN (' . self::OPEN_STATUSES . ")
             JOIN buildings bo ON bo.id = lo.building_id
             WHERE bo.caretaker_user_id = {$caretaker} AND ro.answered_at IS NULL AND ro.sent_at > :open_since";
     }

@@ -33,10 +33,16 @@ final class Renewal
         return $this->answeredAt !== null;
     }
 
-    /** Only an active, undeleted listing can be confirmed or marked taken. */
+    /** Only an active or disputed, undeleted listing can be confirmed or marked taken. */
     public function listingIsOpen(): bool
     {
-        return !$this->listingDeleted && $this->listingStatus === 'active';
+        return !$this->listingDeleted && in_array($this->listingStatus, ['active', 'disputed'], true);
+    }
+
+    /** Renters reported it taken (M14): the question settles the dispute. */
+    public function isDispute(): bool
+    {
+        return $this->listingStatus === 'disputed';
     }
 
     public function linkExpired(DateTimeImmutable $now, int $ttlDays): bool
@@ -44,10 +50,10 @@ final class Renewal
         return $this->sentAt < $now->modify("-{$ttlDays} days");
     }
 
-    /** "1 Bedroom at Palm Court", for the SMS and the page. */
+    /** "1 Bedroom at Palm Court", for the SMS and the page. ASCII ellipsis: "…" would force a UCS-2 SMS. */
     public function unit(): string
     {
-        $building = mb_strlen($this->buildingName) > 30 ? rtrim(mb_substr($this->buildingName, 0, 29)) . '…' : $this->buildingName;
+        $building = mb_strlen($this->buildingName) > 30 ? rtrim(mb_substr($this->buildingName, 0, 27)) . '...' : $this->buildingName;
 
         return $this->categoryLabel . ' at ' . $building;
     }

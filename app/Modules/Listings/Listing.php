@@ -50,6 +50,7 @@ final class Listing
         public readonly ?DateTimeImmutable $lastVerifiedAt,
         public readonly ?DateTimeImmutable $fieldVerifiedAt,
         public readonly array $photoKeys,
+        public readonly ?DateTimeImmutable $viewingFeeReportedAt = null,
     ) {
     }
 
@@ -80,9 +81,10 @@ final class Listing
         return $this->agentFee === 0;
     }
 
+    /** Free viewing badge: no fee listed, and no renter has reported being charged one. */
     public function hasFreeViewing(): bool
     {
-        return $this->viewingFee === 0;
+        return $this->viewingFee === 0 && $this->viewingFeeReportedAt === null;
     }
 
     /** "Verified 3 days ago". */

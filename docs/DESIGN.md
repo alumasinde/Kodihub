@@ -556,6 +556,7 @@ Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries ar
 1. Two separate "taken" reports within 48 hours set the status to `disputed`, which hides the listing.
 2. The caretaker gets an SMS asking them to confirm. Replying 1 restores the listing.
 3. A "viewing fee" report removes the Free viewing badge and lowers the poster's trust score.
+4. As built (M14): the "two reports" are from different visitor hashes, both unresolved and within 48 hours; one report per listing per visitor. The dispute is asked as a renewal question (`dispute_check`, same 1/2 reply and `/r/{token}` link), queued behind any open question for that phone and asked before routine checks. The answer clears `disputed_at` and resolves the open "taken" reports. A dispute and the first viewing-fee report on a listing each lower the poster's trust by 1. Automatic suspension below a threshold is left to Moderation/Admin (M16/M17), so anonymous reports alone cannot suspend anyone.
 
 **D. Location facts**
 1. Admins map the corridor's places once.

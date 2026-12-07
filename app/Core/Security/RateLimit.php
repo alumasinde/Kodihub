@@ -35,7 +35,8 @@ final class RateLimit implements ParametrizedMiddleware
     {
         foreach ($this->policies[$this->policy] ?? [] as $rule) {
             $scope = $this->scopeKey($rule['scope'], $request);
-            $key = 'rl:' . $this->hasher->keyed($this->policy . '|' . $rule['scope'] . '|' . $scope);
+            // The window is part of the key: two rules on one scope (20/hour + 60/day) count separately.
+            $key = 'rl:' . $this->hasher->keyed($this->policy . '|' . $rule['scope'] . '|' . (int) $rule['window'] . '|' . $scope);
 
             if ($this->store->hit($key, (int) $rule['window']) > (int) $rule['limit']) {
                 throw HttpException::tooMany((int) $rule['window']);

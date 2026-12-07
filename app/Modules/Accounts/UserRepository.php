@@ -108,6 +108,15 @@ final class UserRepository
             ->execute(['now' => Time::toDb($now), 'now2' => Time::toDb($now), 'by' => $byUserId, 'id' => $userId]);
     }
 
+    /** Disputes and viewing-fee reports cost trust (design §12.5). Floors at 0: the column is unsigned. */
+    public function lowerTrust(int $userId, int $by, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE users SET trust_score = CASE WHEN trust_score >= :by THEN trust_score - :by2 ELSE 0 END, updated_at = :now
+             WHERE id = :id'
+        )->execute(['by' => $by, 'by2' => $by, 'now' => Time::toDb($now), 'id' => $userId]);
+    }
+
     public function unsuspend(int $userId, ?int $byUserId, DateTimeImmutable $now): void
     {
         $this->db()->prepare('UPDATE users SET suspended_at = NULL, updated_at = :now, updated_by = :by WHERE id = :id')

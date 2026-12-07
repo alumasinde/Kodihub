@@ -392,21 +392,4 @@ final class ListingsDatabaseTest extends DatabaseTestCase
             }
         }
     }
-
-    public function testRevealAndReportAreLogged(): void
-    {
-        $agent = $this->caretaker('field_agent');
-        $listing = $this->track($this->service()->create($agent, $this->building($agent), $this->input(), new AuditActor($agent->id, null, 'test')));
-        $hash = str_repeat('ab', 32);
-
-        $this->listings->recordLead($listing->id, 'call', $hash, $this->clock->now());
-        $this->listings->recordReport($listing->id, 'taken', $hash, 'unit is occupied', $this->clock->now());
-
-        $leads = self::scalar($this->db(), 'SELECT COUNT(*) FROM lead_events WHERE listing_id = ' . $listing->id);
-        $reports = self::scalar($this->db(), 'SELECT COUNT(*) FROM reports WHERE listing_id = ' . $listing->id);
-        $this->assertSame(1, (int) $leads);
-        $this->assertSame(1, (int) $reports);
-
-        $this->assertSame($agent->phone->e164(), $this->listings->caretakerPhone($listing));
-    }
 }

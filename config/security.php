@@ -53,11 +53,17 @@ return [
             ['limit' => 5, 'window' => 300, 'scope' => 'ip'],
             ['limit' => 20, 'window' => 3600, 'scope' => 'ip'],
         ],
+        // Phone reveal: a renter calls a handful of places; a scraper harvesting numbers hits these.
+        // ip scope too: a visitor hash changes with the User-Agent.
         'reveal' => [
             ['limit' => 20, 'window' => 3600, 'scope' => 'visitor'],
+            ['limit' => 60, 'window' => 86400, 'scope' => 'visitor'],
+            ['limit' => 60, 'window' => 3600, 'scope' => 'ip'],
         ],
+        // Reports: 1 per listing per visitor is enforced in the DB (ReportService).
         'report' => [
             ['limit' => 5, 'window' => 86400, 'scope' => 'visitor'],
+            ['limit' => 20, 'window' => 86400, 'scope' => 'ip'],
         ],
         'listing.new' => [
             ['limit' => 50, 'window' => 86400, 'scope' => 'user'], // 5/day on probation: ListingService::PROBATION_DAILY_LIMIT, checked in the DB

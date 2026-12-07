@@ -52,7 +52,6 @@ final class ListingsController
         private readonly AreaRepository $areas,
         private readonly SeoVocabulary $vocabulary,
         private readonly LookupService $lookups,
-        private readonly Hasher $hasher,
         private readonly Clock $clock,
         private readonly string $mapCenter,
         private readonly string $mapTileUrl,
@@ -319,52 +318,6 @@ final class ListingsController
         }
 
         return Response::json(['pins' => $pins, 'count' => count($listings)]);
-    }
-
-    /** @param array<string, string> $vars */
-    public function reveal(Request $request, array $vars): Response
-    {
-        $listing = $this->listing($vars);
-        if (!$listing->isLive($this->clock->now())) {
-            throw HttpException::notFound();
-        }
-
-        $channel = ($request->input('channel') ?? 'call') === 'whatsapp' ? 'whatsapp' : 'call';
-        $this->listings->recordLead(
-            $listing->id,
-            $channel,
-            $this->hasher->visitor($request->clientIp(), $request->header('User-Agent') ?? ''),
-            $this->clock->now(),
-        );
-
-        $phone = $this->listings->caretakerPhone($listing);
-
-        return Response::html($this->view->render('fragments/phone.twig', [
-            'phone' => $phone,
-            'channel' => $channel,
-        ]));
-    }
-
-    /** @param array<string, string> $vars */
-    public function report(Request $request, array $vars): Response
-    {
-        $listing = $this->listing($vars);
-        if ($listing->isUnderReview()) {
-            throw HttpException::notFound(); // the public never saw it, so it cannot be reported
-        }
-        $reason = trim((string) ($request->input('reason') ?? ''));
-        if ($this->lookups->find(LookupTable::REPORT_REASONS, $reason) === null) {
-            throw HttpException::badRequest('Pick a reason.');
-        }
-        $this->listings->recordReport(
-            $listing->id,
-            $reason,
-            $this->hasher->visitor($request->clientIp(), $request->header('User-Agent') ?? ''),
-            $request->input('note'),
-            $this->clock->now(),
-        );
-
-        return Response::html($this->view->render('fragments/report-thanks.twig'));
     }
 
     /** @param array<string, string> $vars */

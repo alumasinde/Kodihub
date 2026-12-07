@@ -10,6 +10,7 @@ use App\Core\Http\Response;
 use App\Core\Security\Hasher;
 use App\Modules\Accounts\User;
 use App\Modules\Buildings\BuildingRepository;
+use App\Modules\Leads\LeadRepository;
 use App\Modules\Listings\ListingData;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
@@ -36,6 +37,7 @@ final class MyListingsController
         private readonly LookupService $lookups,
         private readonly Hasher $hasher,
         private readonly Clock $clock,
+        private readonly LeadRepository $leads,
     ) {
     }
 
@@ -43,12 +45,16 @@ final class MyListingsController
     public function index(Request $request, array $vars): Response
     {
         $user = $this->user($request);
+        $listings = $this->listings->forCaretaker($user->id);
+        $now = $this->clock->now();
 
         return Response::html($this->view->render('pages/my-listings.twig', [
             'nav_active' => 'my',
-            'listings' => $this->listings->forCaretaker($user->id),
+            'listings' => $listings,
+            // Renters who asked for the number in the last 7 days (M15), per listing id.
+            'renters' => $this->leads->rentersPerListing(array_map(static fn ($l): int => $l->id, $listings), $now->modify('-7 days')),
             'saved' => $request->input('saved', '') ?? '',
-            'now' => $this->clock->now(),
+            'now' => $now,
         ]));
     }
 

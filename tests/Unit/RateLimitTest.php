@@ -49,6 +49,33 @@ final class RateLimitTest extends TestCase
         }
     }
 
+    /** Regression: two rules on one scope shared a counter, so each request counted twice. */
+    public function testTwoWindowsOnOneScopeCountSeparately(): void
+    {
+        $mw = (new RateLimit(new FileRateStore($this->dir), new Hasher('k'), [
+            'two' => [
+                ['limit' => 3, 'window' => 60, 'scope' => 'ip'],
+                ['limit' => 10, 'window' => 3600, 'scope' => 'ip'],
+            ],
+        ]))->with('two');
+
+        $request = new Request('GET', '/', server: ['REMOTE_ADDR' => '10.4.5.6']);
+        $calls = 0;
+        $next = function () use (&$calls): Response {
+            $calls++;
+
+            return Response::text('ok');
+        };
+
+        for ($i = 0; $i < 3; $i++) {
+            $mw->handle($request, $next);
+        }
+        self::assertSame(3, $calls, 'the per-minute rule allows exactly its limit');
+
+        $this->expectException(\App\Core\Http\HttpException::class);
+        $mw->handle($request, $next);
+    }
+
     public function testPhoneScopeUsesSubmittedField(): void
     {
         $store = new FileRateStore($this->dir);

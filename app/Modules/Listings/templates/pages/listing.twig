@@ -145,7 +145,7 @@
                     {% if listing.powerTypeCode %}
                         <div><dt>Power</dt><dd>{{ lookup_label('power_types', listing.powerTypeCode) }}{% if listing.hasThreePhase %} (three-phase){% endif %}</dd></div>
                     {% endif %}
-                    <div><dt>Viewing</dt><dd>{{ listing.hasFreeViewing ? 'Free' : 'KSh ' ~ listing.viewingFee|number_format(0, '.', ',') }}</dd></div>
+                    <div><dt>Viewing</dt><dd>{% if listing.viewingFeeReportedAt %}A renter reported a fee{% elseif listing.viewingFee == 0 %}Free{% else %}KSh {{ listing.viewingFee|number_format(0, '.', ',') }}{% endif %}</dd></div>
                     <div><dt>Agent</dt><dd>{{ listing.isDirect ? 'None, direct deal' : 'KSh ' ~ listing.agentFee|number_format(0, '.', ',') }}</dd></div>
                 </dl>
             </section>
@@ -199,6 +199,8 @@
     <dialog class="modal" id="report-dialog">
         <form method="post" action="/l/{{ listing.publicId }}/report"
               hx-post="/l/{{ listing.publicId }}/report" hx-target="#report-body" hx-swap="innerHTML">
+            {# The token rides inside the form (htmx sends form fields; a plain POST works too). #}
+            {{ csrf_field() }}
             <div id="report-body">
                 <h2 class="u-flush-head">Report this listing</h2>
                 <div class="check-row">

@@ -6,6 +6,7 @@ namespace App\Modules\Renewals;
 
 use App\Modules\Accounts\UserRepository;
 use App\Modules\Listings\ListingRepository;
+use App\Modules\Reports\ReportRepository;
 use App\Shared\Audit\AuditActor;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Notifications\NotificationService;
@@ -31,6 +32,7 @@ final class RenewalService
     public function __construct(
         private readonly RenewalRepository $renewals,
         private readonly ListingRepository $listings,
+        private readonly ReportRepository $reports,
         private readonly UserRepository $users,
         private readonly NotificationService $notifications,
         private readonly AuditLogger $audit,
@@ -90,11 +92,23 @@ final class RenewalService
         // After commit: a rolled-back question must never have an SMS out.
         $renewal = $this->renewals->find($renewalId);
         assert($renewal instanceof Renewal);
-        $outcome = $this->notifications->send(
-            Recipient::user($caretakerId, $caretaker->phone),
-            'renewal_check',
-            ['unit' => $renewal->unit(), 'link' => $this->appUrl . '/r/' . $token],
-        );
+        try {
+            $outcome = $this->notifications->send(
+                Recipient::user($caretakerId, $caretaker->phone),
+                // A dispute (M14) asks the same 1/2 question, worded for the renters' reports.
+                $renewal->isDispute() ? 'dispute_check' : 'renewal_check',
+                ['unit' => $renewal->unit(), 'link' => $this->appUrl . '/r/' . $token],
+            );
+        } catch (\InvalidArgumentException $e) {
+            // Unsendable copy (e.g. too many SMS parts): never leave a question open that nobody received.
+            $this->renewals->delete($renewalId);
+            $this->audit->record('renewal.unsendable', 'renewal', (string) $renewalId, [
+                'listing' => $renewal->listingPublicId,
+                'error' => $e->getMessage(),
+            ], AuditActor::system('renewals'));
+
+            return null;
+        }
 
         if ($outcome->reason === 'daily_cap') {
             // Never reached the phone: forget it so a later run asks again.
@@ -142,7 +156,7 @@ final class RenewalService
         return $renewal->linkExpired($this->clock->now(), $this->linkTtlDays);
     }
 
-    /** First answer wins; the listing changes only while it is still active. */
+    /** First answer wins; the listing changes only while it is still active or disputed. */
     private function answer(Renewal $renewal, string $answer, string $channel, AuditActor $actor): string
     {
         if (!in_array($answer, Renewal::ANSWERS, true)) {
@@ -163,15 +177,22 @@ final class RenewalService
                 return self::ALREADY;
             }
 
-            if ($answer === Renewal::VACANT) {
+            if ($fresh->isDispute()) {
+                $this->listings->settleDispute($fresh->listingId, $answer === Renewal::VACANT, $fresh->caretakerUserId, $now);
+            } elseif ($answer === Renewal::VACANT) {
                 $this->listings->markVerified($fresh->listingId, $now);
             } else {
                 $this->listings->setStatus($fresh->listingId, 'taken', (int) $fresh->caretakerUserId, $now);
+            }
+            // The renters' "taken" reports are answered: by the dispute, or by the caretaker agreeing.
+            if ($fresh->isDispute() || $answer === Renewal::TAKEN) {
+                $this->reports->resolveOpen($fresh->listingId, 'taken', $fresh->caretakerUserId, $now);
             }
             $this->audit->record('renewal.answered', 'renewal', (string) $fresh->id, [
                 'listing' => $fresh->listingPublicId,
                 'answer' => $answer,
                 'channel' => $channel,
+                'dispute' => $fresh->isDispute(),
             ], $actor);
 
             return self::ANSWERED;
