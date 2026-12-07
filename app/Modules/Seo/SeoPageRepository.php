@@ -107,19 +107,34 @@ final class SeoPageRepository
      */
     private static function gate(?SeoPage $row, int $liveCount, int $minLive, int $dropAfterDays, DateTimeImmutable $now): array
     {
-        if ($row === null) {
+        return $row === null
+            ? self::gateFor(null, $liveCount, $minLive, $dropAfterDays, $now)
+            : self::gateFor([$row->indexable, $row->indexedSince, $row->zeroSince], $liveCount, $minLive, $dropAfterDays, $now);
+    }
+
+    /**
+     * The gate on bare values, shared with landmark pages (S3). $previous is
+     * [indexable, indexedSince, zeroSince] from the last refresh, or null for a new row.
+     *
+     * @param array{bool, ?DateTimeImmutable, ?DateTimeImmutable}|null $previous
+     * @return array{bool, ?DateTimeImmutable, ?DateTimeImmutable}
+     */
+    public static function gateFor(?array $previous, int $liveCount, int $minLive, int $dropAfterDays, DateTimeImmutable $now): array
+    {
+        if ($previous === null) {
             return [$liveCount >= $minLive, $liveCount >= $minLive ? $now : null, $liveCount === 0 ? $now : null];
         }
+        [$wasIndexable, $indexedSince, $prevZero] = $previous;
 
-        $zeroSince = $liveCount === 0 ? ($row->zeroSince ?? $now) : null;
+        $zeroSince = $liveCount === 0 ? ($prevZero ?? $now) : null;
         if ($liveCount >= $minLive) {
-            return [true, $row->indexedSince ?? $now, $zeroSince];
+            return [true, $indexedSince ?? $now, $zeroSince];
         }
         if ($liveCount > 0 || ($zeroSince !== null && $zeroSince <= $now->modify("-{$dropAfterDays} days"))) {
             return [false, null, $zeroSince];
         }
 
-        return [$row->indexable, $row->indexedSince, $zeroSince];
+        return [$wasIndexable, $indexedSince, $zeroSince];
     }
 
     /** Every row — refreshAll maps these before upserting. */

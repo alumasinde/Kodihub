@@ -59,7 +59,12 @@ use App\Modules\Renewals\RenewalService;
 use App\Modules\Reports\Http\ReportController;
 use App\Modules\Reports\ReportRepository;
 use App\Modules\Reports\ReportService;
+use App\Modules\Seo\AreaGuideRepository;
+use App\Modules\Seo\AreaGuideService;
 use App\Modules\Seo\AreaRepository;
+use App\Modules\Seo\Http\ContentController;
+use App\Modules\Seo\LandmarkRepository;
+use App\Modules\Seo\LandmarkService;
 use App\Modules\Seo\Http\SeoController;
 use App\Modules\Seo\SeoPageRepository;
 use App\Modules\Seo\SeoPageResolver;
@@ -282,10 +287,14 @@ return [
             $c->get('seo.vocabulary'),
             $c->get('seo.areas'),
             $c->get('seo.pages'),
+            $c->get('seo.guides'),
+            $c->get('seo.landmarks'),
+            $c->get('listings.repository'),
+            (int) ($c->get('config')->section('seo')['index']['min_live'] ?? 3),
         );
     },
 
-    'controller.seo' => static function (Container $c): SeoController {
+    'controller.seo' =>static function (Container $c): SeoController {
         $config = $c->get('config');
         $kernel = $c->get(Kernel::class);
         assert($kernel instanceof Kernel);
@@ -302,6 +311,78 @@ return [
             rtrim($config->string('app.url'), '/'),
             $config->string('app.env'),
             $kernel->basePath() . '/var/cache/sitemap.xml',
+            $config->string('app.map.center', '-1.2085,36.7880'),
+            $config->string('app.map.tile_url'),
+            $c->get('seo.guides'),
+            $c->get('seo.landmarks'),
+            $c->get('seo.landmark_service'),
+            (int) ($config->section('seo')['index']['min_live'] ?? 3),
+        );
+    },
+
+    // ---- Content: area guides + landmarks (S3) ---------------------------------------------
+
+    'seo.guides' => static function (Container $c): AreaGuideRepository {
+        return new AreaGuideRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'seo.guide_service' => static function (Container $c): AreaGuideService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AreaGuideService($c->get('seo.guides'), $c->get('audit'), $clock);
+    },
+
+    'seo.landmarks' => static function (Container $c): LandmarkRepository {
+        return new LandmarkRepository(
+            static function () use ($c): PDO {
+                $db = $c->get('db');
+                assert($db instanceof PDO);
+
+                return $db;
+            },
+            $c->get('spatial'),
+        );
+    },
+
+    'seo.landmark_service' => static function (Container $c): LandmarkService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $gate = $c->get('config')->section('seo')['index'] ?? [];
+        $gate = is_array($gate) ? $gate : [];
+
+        return new LandmarkService(
+            $c->get('seo.landmarks'),
+            $c->get('listings.repository'),
+            $c->get('seo.areas'),
+            $c->get('lookups'),
+            $c->get('audit'),
+            $clock,
+            (int) ($gate['min_live'] ?? 3),
+            (int) ($gate['drop_after_days'] ?? 14),
+        );
+    },
+
+    'controller.content' => static function (Container $c): ContentController {
+        $config = $c->get('config');
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new ContentController(
+            $c->get('view'),
+            $c->get('seo.areas'),
+            $c->get('seo.guides'),
+            $c->get('seo.guide_service'),
+            $c->get('seo.landmarks'),
+            $c->get('seo.landmark_service'),
+            $c->get('listings.repository'),
+            $c->get('hasher'),
+            $clock,
             $config->string('app.map.center', '-1.2085,36.7880'),
             $config->string('app.map.tile_url'),
         );
@@ -868,6 +949,8 @@ return [
             $config->string('app.map.tile_url'),
             rtrim($config->string('app.url'), '/'),
             (int) ($config->section('seo')['taken_grace_days'] ?? 30),
+            $c->get('seo.guides'),
+            (int) ($config->section('seo')['index']['min_live'] ?? 3),
         );
     },
 

@@ -84,6 +84,10 @@ return [
             ['limit' => 60, 'window' => 3600, 'scope' => 'ip'],
         ],
         // Provider callbacks come from a few IPs in bursts.
+        'admin.write' => [
+            ['limit' => 30, 'window' => 60, 'scope' => 'user'],
+            ['limit' => 600, 'window' => 3600, 'scope' => 'user'],
+        ],
         'hooks' => [
             ['limit' => 600, 'window' => 60, 'scope' => 'ip'],
         ],

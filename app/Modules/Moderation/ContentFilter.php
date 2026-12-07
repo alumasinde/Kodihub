@@ -58,6 +58,17 @@ final class ContentFilter
         return null;
     }
 
+    /**
+     * Contact details only (phones, emails, links) — for staff-written text such as
+     * area guides, where words like "M-Pesa" or "viewing fee" are legitimate.
+     */
+    public static function hasContact(string $text): bool
+    {
+        return preg_match(self::PHONE, $text) === 1
+            || preg_match(self::EMAIL, $text) === 1
+            || preg_match(self::LINK, $text) === 1;
+    }
+
     /** The first matched phrase, for audit detail. */
     public static function phrase(string $text): ?string
     {

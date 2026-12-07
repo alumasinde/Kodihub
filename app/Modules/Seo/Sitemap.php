@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Seo;
 
 use App\Modules\Listings\Listing;
+use App\Modules\Listings\ListingRepository;
 use App\Shared\Support\Time;
 use Closure;
 use DateTimeImmutable;
 use PDO;
 
 /**
- * sitemap.xml (design §15): home, map, area guides, indexable landing pages and
+ * sitemap.xml (design §15): home, map, indexable area guides + landmarks, indexable landing pages and
  * live listings. Rebuilt by seo:refresh into var/cache; the controller serves it.
  */
 final class Sitemap
@@ -22,6 +23,10 @@ final class Sitemap
         private readonly SeoVocabulary $vocabulary,
         private readonly AreaRepository $areas,
         private readonly SeoPageRepository $pages,
+        private readonly AreaGuideRepository $guides,
+        private readonly LandmarkRepository $landmarks,
+        private readonly ListingRepository $listings,
+        private readonly int $minLive = 3,
     ) {
     }
 
@@ -38,8 +43,25 @@ final class Sitemap
         $add('/', $now->format('Y-m-d'));
         $add('/map');
 
+        // Area guides only when indexable (S3): a published guide of MIN_WORDS, or enough live stock.
+        $published = $this->guides->publishedSummaries();
+        $own = $this->listings->liveCountsByArea($now->modify('-' . Listing::LIVE_DAYS . ' days'));
+        $children = $this->areas->activeChildMap();
         foreach ($this->areas->selectable() as $area) {
-            $add('/areas/' . $area->slug);
+            $live = $own[$area->id] ?? 0;
+            foreach ($children[$area->id] ?? [] as $child) {
+                $live += $own[$child] ?? 0;
+            }
+            $guide = $published[$area->id] ?? null;
+            if (($guide !== null && $guide['words'] >= AreaGuide::MIN_WORDS) || $live >= $this->minLive) {
+                $add('/areas/' . $area->slug, $guide === null ? null : $guide['published_at']->format('Y-m-d'));
+            }
+        }
+
+        foreach ($this->landmarks->all() as $landmark) {
+            if ($landmark->indexable) {
+                $add($landmark->url());
+            }
         }
 
         $areaById = [];

@@ -9,7 +9,7 @@ use App\Shared\Support\Phone;
 final class User
 {
     /** Staff roles require a TOTP second factor and get the short idle timeout. */
-    private const STAFF_ROLES = ['admin', 'moderator', 'field_agent'];
+    private const STAFF_ROLES = ['admin', 'moderator', 'field_agent', 'editor'];
 
     /**
      * @param list<string> $roles

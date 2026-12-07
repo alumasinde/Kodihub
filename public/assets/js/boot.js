@@ -9,12 +9,13 @@ import { initMiniMaps } from './mini-map.js';
 import { initFilters } from './filters.js';
 import { initPhotoUploads } from './listing-photos.js';
 import { initPinMaps, initAreaFilters } from './pin-map.js';
+import { initPointMaps } from './point-map.js';
 import { initDevUploads } from './upload.js';
 import { initGalleries } from './gallery.js';
 
 const LEAFLET_CSS = '/assets/vendor/leaflet/1.9.4/leaflet.css';
 const LEAFLET_JS = '/assets/vendor/leaflet/1.9.4/leaflet.js';
-const MAP_SELECTOR = '#map, .js-mini-map, .pin-map';
+const MAP_SELECTOR = '#map, .js-mini-map, .pin-map, .point-map';
 
 let leafletReady = null;
 
@@ -49,6 +50,7 @@ function boot(root) {
             initLiveMap(root);
             initMiniMaps(root);
             initPinMaps(root);
+            initPointMaps(root);
         });
     }
 }
@@ -57,7 +59,7 @@ function boot(root) {
 // Leaflet's live state, so clear the guards and let each component re-initialize.
 function reset(root) {
     for (const el of scan(root, '[data-boot]')) delete el.dataset.boot;
-    for (const el of scan(root, '#map, .js-mini-map, .pin-map__map')) {
+    for (const el of scan(root, '#map, .js-mini-map, .pin-map__map, .point-map__map')) {
         el.innerHTML = '';
         el.classList.remove('is-ready');
     }

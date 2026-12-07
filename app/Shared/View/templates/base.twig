@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     {# htmx would inject a <style> for its indicators, which the CSP (style-src 'self') blocks; app.css has them. #}
-    <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
+    {# responseHandling: boosted forms re-render on 409/422 (validation, edit conflicts); htmx drops other 4xx/5xx swaps by default. #}
+    <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"409","swap":true,"error":false},{"code":"422","swap":true,"error":false},{"code":"[45]..","swap":false,"error":true}]}'>
     <meta name="theme-color" content="{{ app.color }}">
     {# No global csrf meta: csrf_token() creates a session cookie. Forms embed the field instead. #}
     {% if seo is defined %}
@@ -64,6 +65,9 @@
             {% endif %}
             {% if viewer and viewer.hasPermission('listing.moderate') %}
                 <a class="nav-link" href="/moderation" {% if nav_active|default('') == 'moderation' %}aria-current="page"{% endif %}>Review</a>
+            {% endif %}
+            {% if viewer and viewer.hasPermission('content.manage') %}
+                <a class="nav-link" href="/admin/areas" {% if nav_active|default('') == 'content' %}aria-current="page"{% endif %}>Content</a>
             {% endif %}
             {% if viewer and viewer.hasPermission('admin.access') %}
                 <a class="nav-link" href="/admin" {% if nav_active|default('') == 'admin' %}aria-current="page"{% endif %}>Admin</a>

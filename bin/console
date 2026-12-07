@@ -561,9 +561,12 @@ function cmd_seo_refresh(Kernel $kernel): int
     $now = $clock->now();
 
     $written = $refresh->run($now);
+    $landmarks = $c->get('seo.landmark_service');
+    assert($landmarks instanceof App\Modules\Seo\LandmarkService);
+    $marks = $landmarks->refresh($now);
     $file = $kernel->basePath() . '/var/cache/sitemap.xml';
     $urls = $sitemap->build(rtrim($kernel->config()->string('app.url'), '/'), $now, $file);
-    echo "seo_pages refreshed ({$written} pairs); sitemap.xml rebuilt ({$urls} urls).\n";
+    echo "seo_pages refreshed ({$written} pairs), {$marks} landmarks recounted; sitemap.xml rebuilt ({$urls} urls).\n";
 
     return 0;
 }

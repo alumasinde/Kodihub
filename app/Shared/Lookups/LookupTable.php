@@ -30,6 +30,7 @@ final class LookupTable
     public const ROLES = 'roles';
     public const PERMISSIONS = 'permissions';
     public const AREA_LEVELS = 'area_levels';
+    public const LANDMARK_TYPES = 'landmark_types';
 
     public const ALL = [
         self::PROPERTY_KINDS,
@@ -50,6 +51,7 @@ final class LookupTable
         self::ROLES,
         self::PERMISSIONS,
         self::AREA_LEVELS,
+        self::LANDMARK_TYPES,
     ];
 
     /** Extra integer columns per table (parent links). */

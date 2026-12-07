@@ -8,11 +8,11 @@ use App\Shared\Support\Geo\GeoPoint;
 use Closure;
 use PDO;
 
-/** The areas table. Read-mostly; areas change only from admin (M17). */
+/** The areas table. Read-mostly; guides live in area_guides (S3). */
 final class AreaRepository
 {
     private const COLUMNS = 'a.id, a.parent_id, l.code AS level, a.slug, a.name, p.name AS parent_name,
-        p.slug AS parent_slug, a.centre_lat, a.centre_lng, a.radius_m, a.guide, a.is_active';
+        p.slug AS parent_slug, a.centre_lat, a.centre_lng, a.radius_m, a.is_active';
 
     private const FROM = 'FROM areas a
         JOIN area_levels l ON l.id = a.area_level_id
@@ -191,7 +191,6 @@ final class AreaRepository
             isset($row['parent_slug']) ? (string) $row['parent_slug'] : null,
             $hasCentre ? new GeoPoint((float) $row['centre_lat'], (float) $row['centre_lng']) : null,
             $row['radius_m'] === null ? null : (int) $row['radius_m'],
-            $row['guide'] === null ? null : (string) $row['guide'],
             (bool) $row['is_active'],
         );
     }

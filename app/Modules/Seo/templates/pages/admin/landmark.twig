@@ -1,0 +1,115 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ landmark ? landmark.name : 'New landmark' }} · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    {% set toasts = {
+        created: ['ok', 'Landmark saved as a draft. Publish it when the points look right.'],
+        saved: ['ok', 'Saved.'],
+        published: ['ok', 'Published, the page is live.'],
+        unpublished: ['ok', 'Unpublished, the page now returns 404.'],
+        unchanged: ['warn', 'No change.'],
+        conflict: ['err', 'Someone else changed this landmark. Reload and try again.'],
+    } %}
+    {% if toasts[done] is defined %}
+        {% include 'components/toast.twig' with { tone: toasts[done][0], message: toasts[done][1] } only %}
+    {% endif %}
+
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">{{ landmark ? landmark.name : 'New landmark' }}</h1>
+            {% if landmark %}
+                <p class="muted"><span class="mono">{{ landmark.url }}</span>{% if landmark.slugLocked %} (fixed: the page has been live){% endif %} ·
+                    {{ near_count }} live listing{{ near_count == 1 ? '' : 's' }} within reach now ·
+                    {{ landmark.isPublished ? (landmark.indexable ? 'published, indexed' : 'published, not indexed yet') : 'draft' }}</p>
+            {% endif %}
+        </div>
+        <div class="u-row">
+            {% if landmark and landmark.isPublished %}<a class="btn btn--ghost" href="{{ landmark.url }}" target="_blank" rel="noopener">View page</a>{% endif %}
+            <a class="btn btn--ghost" href="/admin/landmarks">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} All landmarks</a>
+        </div>
+    </div>
+
+    {% if errors.form is defined %}
+        <div class="card u-pad u-mt-2" role="alert"><p class="error"><b>{{ errors.form }}</b></p></div>
+    {% endif %}
+
+    <div class="admin-split u-mt-4">
+        <form method="post" action="{{ landmark ? '/admin/landmarks/' ~ landmark.slug : '/admin/landmarks' }}" class="card u-pad">
+            {{ csrf_field() }}
+            {% if landmark %}<input type="hidden" name="version" value="{{ landmark.version }}">{% endif %}
+            <div class="field">
+                <label for="l-name">Name</label>
+                <input id="l-name" name="name" maxlength="80" required value="{{ values.name }}" placeholder="Two Rivers Mall">
+                {% if errors.name is defined %}<p class="error">{{ errors.name }}</p>{% endif %}
+            </div>
+            <div class="u-row">
+                <div class="field u-grow">
+                    <label for="l-type">Type</label>
+                    <select id="l-type" name="type">
+                        {% for t in lookups('landmark_types') %}
+                            <option value="{{ t.code }}" {% if values.type == t.code %}selected{% endif %}>{{ t.label }}</option>
+                        {% endfor %}
+                    </select>
+                    {% if errors.type is defined %}<p class="error">{{ errors.type }}</p>{% endif %}
+                </div>
+                <div class="field">
+                    <label for="l-radius">Within (metres)</label>
+                    <input id="l-radius" name="radius" type="number" min="{{ radius_min }}" max="{{ radius_max }}" step="50" required value="{{ values.radius }}" data-point-radius>
+                    {% if errors.radius is defined %}<p class="error">{{ errors.radius }}</p>{% endif %}
+                </div>
+            </div>
+
+            <div class="field">
+                <label>Where is it?</label>
+                <div class="point-map" data-center="{{ map_center }}" data-tile="{{ tile_url }}" data-max="{{ max_points }}">
+                    <div class="point-map__map"></div>
+                </div>
+                <input type="hidden" name="points" value="{{ values.points }}" data-point-input>
+                <p class="muted">Click to add a point (a mall needs one; trace a road with several, up to {{ max_points }}). Click a point to remove it.
+                    <span data-point-count></span></p>
+                <button class="btn btn--ghost btn--sm" type="button" data-point-clear>Clear points</button>
+                {% if errors.points is defined %}<p class="error">{{ errors.points }}</p>{% endif %}
+            </div>
+
+            <div class="field">
+                <label for="l-intro">Intro <span class="muted">(plain text, what renters should know about living near it)</span></label>
+                <textarea id="l-intro" name="intro" rows="5" maxlength="2000">{{ values.intro }}</textarea>
+                {% if errors.intro is defined %}<p class="error">{{ errors.intro }}</p>{% endif %}
+            </div>
+            <div class="field">
+                <label for="l-meta">Search description <span class="muted">(up to 160 characters)</span></label>
+                <input id="l-meta" name="meta_description" maxlength="160" value="{{ values.meta_description }}">
+                {% if errors.meta_description is defined %}<p class="error">{{ errors.meta_description }}</p>{% endif %}
+            </div>
+            <button class="btn" type="submit">{{ landmark ? 'Save' : 'Create draft' }}</button>
+        </form>
+
+        <aside class="u-stack">
+            {% if landmark %}
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">{{ landmark.isPublished ? 'Live' : 'Publish' }}</h2>
+                    <p class="muted">{{ landmark.isPublished
+                        ? 'Unpublishing makes the page return 404 and drops it from the sitemap.'
+                        : 'Publishing makes ' ~ landmark.url ~ ' live and fixes its address.' }}</p>
+                    <form method="post" action="/admin/landmarks/{{ landmark.slug }}/publish">
+                        {{ csrf_field() }}
+                        <input type="hidden" name="version" value="{{ landmark.version }}">
+                        <input type="hidden" name="publish" value="{{ landmark.isPublished ? '0' : '1' }}">
+                        <button class="btn {{ landmark.isPublished ? 'btn--ghost' : '' }}" type="submit">{{ landmark.isPublished ? 'Unpublish' : 'Publish' }}</button>
+                    </form>
+                </section>
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">Within reach now</h2>
+                    {% for n in near %}
+                        <p><a href="{{ n.listing.url }}">{{ n.listing.categoryLabel }} · {{ n.listing.buildingName }}</a> <span class="muted">{{ landmark.distanceLabel(n.distance_m) }}</span></p>
+                    {% else %}
+                        <p class="muted">No live listings within {{ landmark.radiusM }} m yet.</p>
+                    {% endfor %}
+                </section>
+            {% endif %}
+        </aside>
+    </div>
+</main>
+{% endblock %}

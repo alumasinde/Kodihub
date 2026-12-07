@@ -6,13 +6,35 @@
 <main class="page u-page-md">
     {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
 
-    <h1>Rentals in {{ area.name }}</h1>
-    <p class="muted">{{ area.label() }}, every listing below was confirmed vacant in the last 7 days.</p>
+    <h1>Houses and shops for rent in {{ area.name }}</h1>
+    <p class="muted">
+        {% if live_total %}
+            {{ live_total }} verified listing{{ live_total == 1 ? '' : 's' }} in {{ area.label() }}, each confirmed vacant in the last 7 days.
+        {% else %}
+            {{ area.label() }}. Every listing on KodiHub is confirmed vacant in the last 7 days.
+        {% endif %}
+    </p>
 
-    {% if area.guide %}
-        <section class="card u-pad">
-            <h2 class="card__title">Living in {{ area.name }}</h2>
-            <p>{{ area.guide }}</p>
+    {# Sections are escaped in GuideText::toHtml: staff text can never carry markup. #}
+    {% for s in guide %}
+        <section class="card u-pad u-mt-4 guide-text">
+            <h2 class="u-flush-head">{{ s.heading }}</h2>
+            {{ s.html|raw }}
+        </section>
+    {% endfor %}
+
+    {% if facts %}
+        <section class="card u-pad u-mt-4" aria-label="Rent in {{ area.name }} today">
+            <h2 class="u-flush-head">Rent in {{ area.name }} today</h2>
+            <dl class="cost-list">
+                {% for r in facts.rows %}
+                    <div>
+                        <dt>{{ r.label }} <span class="muted">({{ r.count }} live)</span></dt>
+                        <dd class="mono">KSh {{ r.median|number_format(0, '.', ',') }} {% if r.min != r.max %}<span class="muted">typical · {{ r.min|number_format(0, '.', ',') }}–{{ r.max|number_format(0, '.', ',') }}</span>{% endif %}</dd>
+                    </div>
+                {% endfor %}
+            </dl>
+            <p class="muted">From {{ facts.caretakers }} verified caretaker{{ facts.caretakers == 1 ? '' : 's' }}' live listings, worked out today.</p>
         </section>
     {% endif %}
 
@@ -22,6 +44,17 @@
             <div class="chips">
                 {% for t in types %}
                     <a class="chip" href="{{ t.url }}">{{ t.label }} <span class="chip__count">{{ t.count }}</span></a>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    {% if landmarks|length %}
+        <section class="u-mt-4" aria-label="Landmarks">
+            <h2>Landmarks near {{ area.name }}</h2>
+            <div class="chips">
+                {% for l in landmarks %}
+                    <a class="chip" href="{{ l.url }}">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Near {{ l.name }}</a>
                 {% endfor %}
             </div>
         </section>
@@ -41,7 +74,7 @@
     <section class="u-mt-4" aria-label="Live listings">
         <div class="section-head">
             <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Live in {{ area.name }}</h2>
-            <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ listings|length }} listing{{ listings|length == 1 ? '' : 's' }}</span>
+            <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ live_total }} listing{{ live_total == 1 ? '' : 's' }}</span>
         </div>
 
         <div class="u-stack">

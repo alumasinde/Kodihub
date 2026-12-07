@@ -749,6 +749,153 @@ Every link on the homepage comes from data, so empty pages are never linked.
 - **Licence:** centres and OSM aliases are OpenStreetMap data (ODbL). The site credits "© OpenStreetMap contributors" wherever it shows maps or area data.
 - `config/seo.php` holds the vocabulary (per category: its URL slug, names, wording and group) and the area pipeline settings (radii, Nominatim endpoint).
 
+### S3 design: area guides and landmark pages (as built, 2026-12-07)
+
+**Starting point.** `/areas/{slug}` already exists from S2. It shows an H1, the `areas.guide` text (one plain field, empty everywhere), type chips, estates and 12 live listings. It is always `index, follow`, even when empty. S3 adds:
+1. An editor for guides.
+2. Guides with sections and drafts.
+3. An index gate on guides.
+4. Landmark pages.
+
+#### 1. Area guides
+
+**Data (migration `0057`).**
+- `area_guide_revisions` stores one row per save, and rows are never updated.
+  - Columns: `id`, `area_id`, `intro`, `getting_around`, `water_power`, `shops_schools`, `rent_notes`, `meta_description` (≤ 160), `word_count`, `created_at`, `created_by`.
+  - Each section is plain text of at most 2,000 characters.
+- `area_guides` has one row per area.
+  - Columns: `area_id` (PK), `draft_revision_id`, `published_revision_id` (NULL means not published), `published_at`, `published_by`, `version`, plus the usual timestamps.
+  - Publish state is the `published_revision_id` pointer, not a status column. That needs no enum and no lookup table.
+- The migration copies any existing `areas.guide` text into a first published revision. A later migration drops the `areas.guide` column, following the same pattern as `0051`.
+- Re-seeding areas never touches either table.
+
+**Content format.**
+- Plain text only. Blank lines make paragraphs, and lines starting with `- ` make a bullet list.
+- It is rendered by a small formatter that escapes everything. No HTML, Markdown links or images are accepted, so stored XSS is impossible by construction.
+- `ContentFilter` (M16) runs on every section and rejects phone numbers, URLs and scam phrases. Guides describe the area; contacts belong to listings.
+
+**Editor.**
+- `/admin/areas` lists every active area with:
+  - its level and parent;
+  - its guide state: none, draft, published, or published with unpublished changes;
+  - its word count and live listing count.
+- It has a search box and a "needs a guide" filter: areas with live listings but no guide.
+- `/admin/areas/{slug}/guide` is the form, with one textarea per section, a meta description with a counter, and a preview pane. The preview is rendered on the server with the same template and the draft text, inside admin, so a draft is never public.
+- Actions:
+  - **Save draft**: writes a new revision and updates the draft pointer.
+  - **Publish**: points `published_revision_id` at the draft.
+  - **Unpublish.**
+  - **Restore**: copies an older revision into a new draft. The last 20 revisions are listed with who saved them and when.
+- Concurrent edits are caught. The form carries `version`, and saving with a stale version returns the form with "Someone else changed this guide" rather than overwriting their work.
+- Audit rows: `area_guide.saved` (which sections changed and the word count), `area_guide.published`, `area_guide.unpublished` and `area_guide.restored`.
+
+**Permissions.**
+- A new `content.manage` permission (seeded).
+- It is granted to `admin`, and to a new `editor` role for content staff who must not manage users.
+- Staff get TOTP as usual.
+- Routes use `auth` + `perm:content.manage` + CSRF.
+- Writes use a new `admin.write` rate policy: 30 per minute per user.
+
+**Public page `/areas/{slug}`.**
+- **H1:** "Houses and shops for rent in Ruaka".
+- **Data line:** "N verified listings, KSh x–y a month, updated today".
+- **Published sections, each under its own H2:**
+  - "Living in Ruaka" (intro)
+  - "Getting around"
+  - "Water and power"
+  - "Shops and schools"
+  - "What rent looks like"
+- **Facts from data**, shown only when there are 3 or more live listings: the median rent per category and how many caretakers are verified.
+- **Unchanged from today:** type chips, estates and live listings.
+- **New:** "Landmarks near {area}", listing the landmarks whose points fall inside the area's circle.
+- **Head and JSON-LD:** `meta_description` becomes the description, and the JSON-LD adds a `Place` with `geo` from the area centre.
+
+**Index gate for guides.**
+- Indexed only if the guide is published with at least 150 words, or the area plus its estates have 3 or more live listings. Otherwise `noindex, follow` and left out of the sitemap.
+- An area page with no guide and no listings is thin template content, which is the same risk as decision #8.
+- The sitemap uses the guide's `published_at` as its `lastmod`.
+- "Browse by area" on the home page links only to indexable guides.
+
+#### 2. Landmark pages ("near Two Rivers Mall")
+
+Roads and malls are not areas (see the Areas section). A landmark is its own thing, kept apart from Phase 2 `places`, which serve per-building distance facts.
+
+**Data (migration `0058`).**
+- `landmark_types` is a lookup table: `mall`, `road`, `university`, `hospital`, `market`, `stage`.
+- `landmarks`:
+  - Columns: `id`, `slug` (unique), `name`, `landmark_type_id`, `area_id` (the area it sits in, for breadcrumbs), `radius_m` (default 1,500; at most 5,000), `intro` (plain text, at most 2,000), `meta_description`, `live_count`, `zero_since`, `published_at`, `is_active`, plus the usual audit columns.
+  - The slug is generated from the name by `Slug` and can't be edited once published.
+- `landmark_points` holds `landmark_id` and a `location` POINT with SRID 4326 and a spatial index.
+  - A mall has 1 point. A road has up to 30 points along it.
+  - "Near" means within `radius_m` of any of its points.
+
+**Query.**
+- One query through `SpatialSql`. A bounding box around the points, widened by the radius, uses the spatial index. Then the minimum `ST_Distance_Sphere` to any point is checked against the radius.
+- Only live listings are included (the M11 rule), sorted by distance and then by most recently verified.
+- The listing card shows "1.2 km from Two Rivers Mall".
+
+**URL.**
+- `/near/{slug}`, e.g. `/near/two-rivers-mall`. It's a static prefix, so it can never clash with the landing catch-all.
+- One page per landmark. There are no "type near landmark" pages: those would multiply into near-duplicates, as decision #7 warns. Type filtering is the chips with a query string, canonical to the base page and `noindex`.
+
+**Page contents.**
+- **H1:** "Houses and shops near Two Rivers Mall".
+- **Data line** and **intro**.
+- **Compact map** showing the landmark (marker or line) and the result pins.
+- **Listings** with their distance.
+- **Areas within reach**: areas whose circle overlaps the landmark's radius.
+- **Breadcrumbs:** Home › Nairobi › Two Rivers Mall.
+
+**Index gate.**
+- `seo:refresh` also recounts `landmarks.live_count`, using the same rule as `seo_pages`.
+- A landmark is indexed with 3 or more live listings and goes `noindex` after 14 days at zero.
+- It appears in the sitemap only while indexable, and an unpublished landmark returns 404.
+
+**Editor.**
+- `/admin/landmarks` lists landmarks and lets staff create, edit, publish and deactivate them.
+- The form has name, type, radius, intro and meta description, plus a map. Each click adds a point, up to 30 (a road is a click trail along it), and a point can be removed.
+- Points are checked to lie inside Nairobi or Kiambu: within the county centres' radius, plus a margin.
+- The form shows a live count of the units within reach before you publish.
+- Audit rows: `landmark.created`, `landmark.updated`, `landmark.published` and `landmark.deactivated`.
+- It uses the same `content.manage` permission and the same rate limit.
+
+**Launch set (to confirm):** Two Rivers Mall, Village Market, Ruaka stage, Limuru Road, Northern Bypass, Kiambu Road, Thika Road (Ruaka–Ruiru section), Gigiri (UN), Rosslyn Riviera Mall.
+
+#### 3. Security and speed
+
+- Every write is protected by CSRF, the `admin.write` rate limit, `content.manage`, and a transaction that locks the row (`FOR UPDATE`).
+- All SQL uses prepared statements with named placeholders. Slugs are matched by a route regex before any query runs.
+- Public `/areas/*` and `/near/*` routes stay on `rate:public.read`. Query strings are allow-listed (`type`, `page`), and unknown parameters 301 to the clean URL.
+- Rendered guide and landmark pages are cached per slug. A publish, an unpublish or a listing change in scope clears the cache.
+
+#### 4. Tests
+
+- `AreaGuideDatabaseTest` checks:
+  - Saving a draft doesn't change the public page; publishing does; restoring makes a new draft.
+  - A stale `version` is refused.
+  - A phone number in a section gives 400.
+  - HTML is escaped, and `- ` lists render as `<ul>`.
+  - The index gate works in both directions, and the sitemap includes or drops the guide to match.
+  - The audit rows are written.
+  - Over HTTP: anonymous users are sent to `/login`, a caretaker gets 403, an editor can edit but gets 403 on `/admin/users`, and a POST without CSRF gets 403.
+- `LandmarkDatabaseTest` checks:
+  - Mall: a unit inside the radius is listed and one outside isn't.
+  - Road with several points: a unit near the middle point is listed.
+  - Sorting is by distance.
+  - Stale, disputed and suspended units never show.
+  - The index gate and the 14-day drop work.
+  - Unpublished landmarks return 404, and points outside the counties are refused.
+  - Tests run on both MariaDB and MySQL, because the axis order differs between them (`SpatialSql`).
+
+#### Decisions and differences from the plan
+
+1. **Editor role: built.** `editor` is a staff role (TOTP at sign-in) with `content.manage` only; admins also hold it. The nav shows "Content" to both.
+2. **Landmark launch set: not seeded.** Landmarks need real points; staff add them in `/admin/landmarks`. The proposed set (Two Rivers Mall, Village Market, Ruaka stage, Limuru Road, Northern Bypass, Kiambu Road, Thika Road Ruaka–Ruiru, Gigiri, Rosslyn Riviera Mall) stays the checklist.
+3. **First guides: still open.** Ruaka, Rosslyn and Two Rivers need facts from the ground (launch checklist).
+4. **Page cache: not built.** Guide and landmark pages are a few indexed queries; add a per-slug cache if profiling asks for it.
+5. **Validation:** guides refuse contact details (phones, emails, links) but not the scam-phrase list, so amenities such as "M-Pesa agents" can be written.
+6. **htmx:** boosted forms now swap 409 and 422 responses (`responseHandling` in `htmx-config`), so validation errors and edit conflicts show on every form, the login page included.
+
 ### Milestones
 
 | Step | Lands with | Content |

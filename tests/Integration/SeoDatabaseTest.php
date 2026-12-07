@@ -228,7 +228,12 @@ final class SeoDatabaseTest extends DatabaseTestCase
         // Sitemap: the indexable page and listings appear; thin pages do not.
         $file = tempnam(sys_get_temp_dir(), 'sitemap');
         self::assertNotFalse($file);
-        $count = (new Sitemap($this->db(), $this->vocabulary, $this->areas, $this->pages))
+        $count = (new Sitemap(
+            $this->db(), $this->vocabulary, $this->areas, $this->pages,
+            new \App\Modules\Seo\AreaGuideRepository($this->db()),
+            new \App\Modules\Seo\LandmarkRepository($this->db(), \App\Shared\Support\Geo\SpatialSql::detect($this->db())),
+            $this->listings,
+        ))
             ->build('https://kodihub.co.ke', $this->clock->now(), $file);
         $xml = (string) file_get_contents($file);
         unlink($file);

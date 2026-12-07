@@ -6,6 +6,7 @@ namespace App\Modules\Listings;
 
 use App\Shared\Lookups\LookupService;
 use App\Shared\Lookups\LookupTable;
+use App\Shared\Support\Geo\BoundingBox;
 use App\Shared\Support\Geo\GeoPoint;
 use App\Shared\Support\Geo\SpatialSql;
 use App\Shared\Support\Time;
@@ -128,6 +129,90 @@ final class ListingRepository
         $stmt->execute($params);
 
         return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Live listings per area (no children rolled up) — the area-guide index gate,
+     * the admin area list and the sitemap use it.
+     *
+     * @return array<int, int> area id => live count
+     */
+    public function liveCountsByArea(DateTimeImmutable $cutoff): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT b.area_id, COUNT(*) AS n ' . self::FROM . ' WHERE ' . self::liveWhere() . ' GROUP BY b.area_id'
+        );
+        $stmt->execute(['live_cutoff' => Time::toDb($cutoff)]);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[(int) $row['area_id']] = (int) $row['n'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Rent, category and caretaker of every live listing in these areas — the area
+     * guide's "facts from data" (medians are worked out in PHP).
+     *
+     * @param list<int> $areaIds
+     * @return list<array{category: string, label: string, rent: int, caretaker: int}>
+     */
+    public function liveRents(array $areaIds, DateTimeImmutable $cutoff): array
+    {
+        if ($areaIds === []) {
+            return [];
+        }
+        $params = ['live_cutoff' => Time::toDb($cutoff)];
+        $marks = [];
+        foreach ($areaIds as $i => $id) {
+            $marks[] = ':area' . $i;
+            $params['area' . $i] = $id;
+        }
+        $stmt = $this->db()->prepare(
+            'SELECT c.code, c.label, l.rent, b.caretaker_user_id ' . self::FROM . '
+             WHERE ' . self::liveWhere() . ' AND b.area_id IN (' . implode(',', $marks) . ')
+             LIMIT 5000'
+        );
+        $stmt->execute($params);
+
+        return array_values(array_map(static fn (array $r): array => [
+            'category' => (string) $r['code'],
+            'label' => (string) $r['label'],
+            'rent' => (int) $r['rent'],
+            'caretaker' => (int) $r['caretaker_user_id'],
+        ], $stmt->fetchAll(PDO::FETCH_ASSOC)));
+    }
+
+    /**
+     * Live listings within $radiusM of any point of a landmark (S3), nearest first.
+     * The box (points widened by the radius) lets the spatial index cut the scan;
+     * the exact check is the minimum sphere distance to the landmark's points.
+     *
+     * @return list<array{listing: Listing, distance_m: int}>
+     */
+    public function liveNearLandmark(int $landmarkId, BoundingBox $box, int $radiusM, DateTimeImmutable $cutoff, int $limit = 60): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT ' . $this->columns() . ', (SELECT MIN(ST_Distance_Sphere(b.location, lp.location))
+                FROM landmark_points lp WHERE lp.landmark_id = :landmark) AS distance_m
+             ' . self::FROM . '
+             WHERE ' . self::liveWhere() . ' AND ' . $this->spatial->within('b.location', ':bbox') . '
+             HAVING distance_m <= :radius
+             ORDER BY distance_m, l.last_verified_at DESC
+             LIMIT ' . max(1, min($limit, 500))
+        );
+        $stmt->execute([
+            'landmark' => $landmarkId,
+            'live_cutoff' => Time::toDb($cutoff),
+            'bbox' => $this->spatial->boxWkt($box),
+            'radius' => $radiusM,
+        ]);
+
+        return array_values(array_map(fn (array $row): array => [
+            'listing' => $this->hydrate($row),
+            'distance_m' => (int) round((float) $row['distance_m']),
+        ], $stmt->fetchAll(PDO::FETCH_ASSOC)));
     }
 
     /** Detail page row — any status; the page decides what a non-live listing shows. */

@@ -5,4 +5,5 @@ INSERT IGNORE INTO permissions (code, label, sort_order) VALUES
     ('building.manage', 'Manage buildings',       40),
     ('report.resolve',  'Resolve reports',        50),
     ('admin.access',    'Access admin panel',     60),
-    ('user.manage',     'Manage users',           70);
+    ('user.manage',     'Manage users',           70),
+    ('content.manage',  'Edit area guides and landmarks', 80);

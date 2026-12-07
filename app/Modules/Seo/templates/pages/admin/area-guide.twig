@@ -1,0 +1,115 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ area.name }} guide · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    {% set toasts = {
+        saved: ['ok', 'Draft saved. Renters still see the published version.'],
+        published: ['ok', 'Published, the guide is live.'],
+        unpublished: ['ok', 'Unpublished, the area page shows listings only.'],
+        restored: ['ok', 'That version is now the draft. Publish it to make it live.'],
+        unchanged: ['warn', 'No change, nothing was saved.'],
+        conflict: ['err', 'Someone else changed this guide. Reload and try again.'],
+        missing: ['err', 'That version no longer exists.'],
+    } %}
+    {% if toasts[done] is defined %}
+        {% include 'components/toast.twig' with { tone: toasts[done][0], message: toasts[done][1] } only %}
+    {% endif %}
+
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">{{ area.name }} guide</h1>
+            <p class="muted">
+                {{ area.label() }} · {{ live }} live listing{{ live == 1 ? '' : 's' }} ·
+                {% if published %}published {{ state.published_at|date('j M Y H:i') }}, {{ published.wordCount }} words{% else %}not published{% endif %}
+            </p>
+        </div>
+        <div class="u-row">
+            <a class="btn btn--ghost" href="/areas/{{ area.slug }}" target="_blank" rel="noopener">View page</a>
+            <a class="btn btn--ghost" href="/admin/areas">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} All areas</a>
+        </div>
+    </div>
+
+    {% if conflict %}
+        <div class="card u-pad u-mt-2" role="alert"><p class="error"><b>{{ conflict }}</b></p></div>
+    {% endif %}
+
+    <p class="muted u-mt-2">
+        Plain text only. A blank line starts a new paragraph; lines starting with "- " make a list.
+        No phone numbers, emails or links. Write what you know from the ground; a guide with {{ min_words }}+ words is indexed by search engines even before listings arrive.
+    </p>
+
+    <div class="admin-split u-mt-4">
+        <form method="post" action="/admin/areas/{{ area.slug }}" class="card u-pad">
+            {{ csrf_field() }}
+            <input type="hidden" name="version" value="{{ version }}">
+            {% for key, heading in sections %}
+                <div class="field">
+                    <label for="g-{{ key }}">{{ heading|replace({'{area}': area.name}) }}</label>
+                    <textarea id="g-{{ key }}" name="{{ key }}" rows="{{ key == 'intro' ? 8 : 5 }}" maxlength="2000"
+                              {% if errors[key] is defined %}aria-invalid="true" aria-describedby="g-{{ key }}-err"{% endif %}>{{ values[key]|default('') }}</textarea>
+                    {% if errors[key] is defined %}<p class="error" id="g-{{ key }}-err">{{ errors[key] }}</p>{% endif %}
+                </div>
+            {% endfor %}
+            <div class="field">
+                <label for="g-meta">Search description <span class="muted">(up to 160 characters, shown under the link on Google)</span></label>
+                <input id="g-meta" name="meta_description" maxlength="160" value="{{ meta|default('') }}"
+                       {% if errors.meta_description is defined %}aria-invalid="true"{% endif %}>
+                {% if errors.meta_description is defined %}<p class="error">{{ errors.meta_description }}</p>{% endif %}
+            </div>
+            <div class="u-row u-mt-2">
+                <button class="btn btn--ghost" type="submit" name="intent" value="save">Save draft</button>
+                <button class="btn" type="submit" name="intent" value="publish">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Save and publish</button>
+            </div>
+        </form>
+
+        <aside class="u-stack">
+            <section class="card u-pad">
+                <h2 class="u-flush-head">Preview of this text</h2>
+                {% for s in preview %}
+                    <div class="guide-text"><h3>{{ s.heading }}</h3>{{ s.html|raw }}</div>
+                {% else %}
+                    <p class="muted">Nothing written yet.</p>
+                {% endfor %}
+            </section>
+
+            {% if published %}
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">Take it down</h2>
+                    <p class="muted">The area page keeps working with listings only.</p>
+                    <form method="post" action="/admin/areas/{{ area.slug }}/unpublish">
+                        {{ csrf_field() }}
+                        <input type="hidden" name="version" value="{{ state.version }}">
+                        <button class="btn btn--ghost" type="submit">Unpublish</button>
+                    </form>
+                </section>
+            {% endif %}
+
+            {% if revisions|length %}
+                <section class="card u-pad">
+                    <h2 class="u-flush-head">History</h2>
+                    <ul class="revision-list">
+                        {% for r in revisions %}
+                            <li>
+                                <span>{{ r.createdAt|date('j M Y H:i') }} · {{ r.authorName ?: 'system' }} · {{ r.wordCount }} words
+                                    {% if state.published == r.revisionId %}{% include 'components/badge.twig' with { label: 'Live', tone: 'verified' } only %}{% endif %}
+                                    {% if state.draft == r.revisionId %}{% include 'components/badge.twig' with { label: 'Draft', tone: 'warn' } only %}{% endif %}
+                                </span>
+                                {% if state.draft != r.revisionId %}
+                                    <form method="post" action="/admin/areas/{{ area.slug }}/restore">
+                                        {{ csrf_field() }}
+                                        <input type="hidden" name="version" value="{{ state.version }}">
+                                        <input type="hidden" name="revision" value="{{ r.revisionId }}">
+                                        <button class="btn btn--ghost btn--sm" type="submit">Restore</button>
+                                    </form>
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
+        </aside>
+    </div>
+</main>
+{% endblock %}

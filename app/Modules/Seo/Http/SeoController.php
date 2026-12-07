@@ -11,7 +11,13 @@ use App\Modules\Listings\Listing;
 use App\Modules\Listings\ListingFilter;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Seo\Area;
+use App\Modules\Seo\AreaGuide;
+use App\Modules\Seo\AreaGuideRepository;
 use App\Modules\Seo\AreaRepository;
+use App\Modules\Seo\GuideText;
+use App\Modules\Seo\Landmark;
+use App\Modules\Seo\LandmarkRepository;
+use App\Modules\Seo\LandmarkService;
 use App\Modules\Seo\Seo;
 use App\Modules\Seo\SeoPage;
 use App\Modules\Seo\SeoPageRepository;
@@ -26,6 +32,7 @@ use Twig\Environment;
  * SEO routes (design §15):
  *   GET /{type}-{wording}-in-{area}   landing page; wrong wording/alias 301s, unknown 404s
  *   GET /areas/{slug}                 area guide (alias 301s to the canonical slug)
+ *   GET /near/{slug}                  landmark page (S3)
  *   GET /robots.txt                   generated; Disallow: / off production
  *   GET /sitemap.xml                  the seo:refresh-built file
  *
@@ -51,6 +58,10 @@ final class SeoController
         private readonly string $sitemapFile,
         private readonly string $mapCenter,
         private readonly string $mapTileUrl,
+        private readonly AreaGuideRepository $guides,
+        private readonly LandmarkRepository $landmarks,
+        private readonly LandmarkService $landmarkService,
+        private readonly int $minLive = 3,
     ) {
     }
 
@@ -125,6 +136,7 @@ final class SeoController
             ], $listings), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT),
             'related' => $this->related($type, $area),
             'nearby' => $this->nearby($area, $type),
+            'guide_intro' => GuideText::toHtml($this->guides->published($area->id)?->section('intro')),
             'map_center' => $this->mapCenter,
             'tile_url' => $this->mapTileUrl,
             'now' => $now,
@@ -140,37 +152,160 @@ final class SeoController
         }
         /** @var Area $area */
         $area = $resolved['area'];
-        if ($resolved['isAlias']) {
+        if ($resolved['isAlias'] || $request->query !== []) {
+            // Aliases and any query string fold into the one canonical URL.
             return Response::redirect('/areas/' . $area->slug, 301);
         }
 
         $now = $this->clock->now();
+        $cutoff = $now->modify('-' . Listing::LIVE_DAYS . ' days');
         $scope = [$area->id, ...$this->areas->childIds($area->id)];
-        $listings = $this->listings->live(
-            new ListingFilter(areaIds: $scope),
-            $now->modify('-' . Listing::LIVE_DAYS . ' days'),
-            12,
-        );
+        $listings = $this->listings->live(new ListingFilter(areaIds: $scope), $cutoff, 12);
+        $rents = $this->listings->liveRents($scope, $cutoff);
+        $guide = $this->guides->published($area->id);
+        $indexable = AreaGuide::indexable($guide, count($rents), $this->minLive);
 
         $crumbs = $this->crumbs($area, [['name' => $area->name, 'url' => null]]);
+        $description = $guide->metaDescription
+            ?? (count($rents) > 0
+                ? count($rents) . ' verified listings in ' . $area->label() . ', KSh ' . number_format(min(array_column($rents, 'rent')))
+                    . '–' . number_format(max(array_column($rents, 'rent'))) . ' a month.'
+                : 'Verified houses and business premises in ' . $area->label() . '.');
         $seo = new Seo(
-            $area->name . ' rentals · KodiHub',
-            ($area->guide ?? 'Verified houses and business premises in ' . $area->label() . '.'),
+            'Houses and shops for rent in ' . $area->name . ' · KodiHub',
+            $description,
             '/areas/' . $area->slug,
-            'index, follow',
+            $indexable ? 'index, follow' : 'noindex, follow',
             breadcrumbs: $crumbs,
         );
         $seo = $seo->withLd(Seo::breadcrumbLd($crumbs, $this->appUrl));
+        if ($area->centre !== null) {
+            $seo = $seo->withLd(Seo::encodeLd([
+                '@context' => 'https://schema.org',
+                '@type' => 'Place',
+                'name' => $area->label(),
+                'url' => $this->appUrl . '/areas/' . $area->slug,
+                'geo' => ['@type' => 'GeoCoordinates', 'latitude' => $area->centre->lat, 'longitude' => $area->centre->lng],
+            ]));
+        }
 
         return Response::html($this->view->render('pages/area-guide.twig', [
             'nav_active' => 'properties',
             'seo' => $seo,
             'area' => $area,
+            'guide' => $guide?->rendered($area->name) ?? [],
+            'facts' => self::facts($rents, $this->minLive),
             'children' => $this->areas->children($area->id),
             'listings' => $listings,
+            'live_total' => count($rents),
             'types' => $this->areaTypes($area),
+            'landmarks' => $this->landmarksIn($area),
             'now' => $now,
         ]));
+    }
+
+    /** GET /near/{slug} — live listings within reach of a landmark (S3). */
+    /** @param array<string, string> $vars */
+    public function landmark(Request $request, array $vars): Response
+    {
+        $landmark = $this->landmarks->findBySlug($vars['slug'] ?? '');
+        if ($landmark === null || !$landmark->isPublished()) {
+            throw HttpException::notFound();
+        }
+        if ($request->query !== []) {
+            return Response::redirect($landmark->url(), 301);
+        }
+
+        $now = $this->clock->now();
+        $near = $this->landmarkService->near($landmark, 60);
+        $area = $landmark->areaId === null ? null : $this->areas->findById($landmark->areaId);
+        $crumbs = $area === null
+            ? [['name' => 'Home', 'url' => '/'], ['name' => $landmark->name, 'url' => null]]
+            : $this->crumbs($area, [['name' => $area->name, 'url' => '/areas/' . $area->slug], ['name' => $landmark->name, 'url' => null]]);
+        $rents = array_map(static fn (array $n): int => $n['listing']->rent, $near);
+        $seo = new Seo(
+            $landmark->heading() . ' · KodiHub',
+            $landmark->metaDescription ?? ($rents !== []
+                ? count($near) . ' verified listings within ' . Landmark::distanceLabel($landmark->radiusM) . ' of ' . $landmark->name
+                    . ', KSh ' . number_format(min($rents)) . '–' . number_format(max($rents)) . ' a month.'
+                : 'Verified houses and shops for rent near ' . $landmark->name . '.'),
+            $landmark->url(),
+            $landmark->indexable ? 'index, follow' : 'noindex, follow',
+            breadcrumbs: $crumbs,
+        );
+        $seo = $seo->withLd(Seo::breadcrumbLd($crumbs, $this->appUrl));
+
+        $reach = [];
+        foreach ($this->areas->selectable() as $a) {
+            if ($a->centre !== null && $landmark->distanceTo($a->centre) <= $landmark->radiusM + ($a->radiusM ?? 1000)) {
+                $reach[] = $a;
+            }
+        }
+
+        return Response::html($this->view->render('pages/landmark.twig', [
+            'nav_active' => 'properties',
+            'seo' => $seo,
+            'landmark' => $landmark,
+            'near' => array_map(static fn (array $n): array => [
+                'listing' => $n['listing'], 'distance' => Landmark::distanceLabel($n['distance_m']),
+            ], $near),
+            'rent_min' => $rents === [] ? null : min($rents),
+            'rent_max' => $rents === [] ? null : max($rents),
+            'reach' => array_slice($reach, 0, 12),
+            'pins_json' => json_encode(array_map(static fn (array $n): array => [
+                'lat' => $n['listing']->location->lat, 'lng' => $n['listing']->location->lng, 'title' => $n['listing']->categoryLabel,
+                'rent' => $n['listing']->rent, 'url' => $n['listing']->url(), 'photo' => $n['listing']->firstPhoto(),
+            ], $near), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT),
+            'shape_json' => json_encode(array_map(static fn ($p): array => [$p->lat, $p->lng], $landmark->points), JSON_THROW_ON_ERROR),
+            'map_center' => $landmark->points[0]->lat . ',' . $landmark->points[0]->lng,
+            'tile_url' => $this->mapTileUrl,
+            'now' => $now,
+        ]));
+    }
+
+    /**
+     * Median rent per category and verified caretakers — shown only with enough
+     * live stock that the numbers mean something.
+     *
+     * @param list<array{category: string, label: string, rent: int, caretaker: int}> $rents
+     * @return array{caretakers: int, rows: list<array{label: string, count: int, median: int, min: int, max: int}>}|null
+     */
+    private static function facts(array $rents, int $minLive): ?array
+    {
+        if (count($rents) < $minLive) {
+            return null;
+        }
+        $by = [];
+        foreach ($rents as $r) {
+            $by[$r['label']][] = $r['rent'];
+        }
+        $rows = [];
+        foreach ($by as $label => $list) {
+            sort($list);
+            $n = count($list);
+            $median = $n % 2 === 1 ? $list[intdiv($n, 2)] : intdiv($list[$n / 2 - 1] + $list[$n / 2], 2);
+            $rows[] = ['label' => (string) $label, 'count' => $n, 'median' => $median, 'min' => $list[0], 'max' => $list[$n - 1]];
+        }
+        usort($rows, static fn (array $a, array $b): int => $b['count'] <=> $a['count']);
+
+        return ['caretakers' => count(array_unique(array_column($rents, 'caretaker'))), 'rows' => $rows];
+    }
+
+    /** Published landmarks with a point inside the area's circle (or 3 km of its centre). */
+    /** @return list<Landmark> */
+    private function landmarksIn(Area $area): array
+    {
+        if ($area->centre === null) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->landmarks->all() as $landmark) {
+            if ($landmark->distanceTo($area->centre) <= ($area->radiusM ?? 3000)) {
+                $out[] = $landmark;
+            }
+        }
+
+        return $out;
     }
 
     /** @param array<string, string> $vars */

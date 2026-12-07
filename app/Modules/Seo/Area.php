@@ -22,7 +22,6 @@ final class Area
         public readonly ?string $parentSlug,
         public readonly ?GeoPoint $centre,
         public readonly ?int $radiusM,
-        public readonly ?string $guide,
         public readonly bool $isActive,
     ) {
     }

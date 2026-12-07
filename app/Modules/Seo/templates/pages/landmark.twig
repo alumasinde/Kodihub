@@ -1,0 +1,64 @@
+{% extends 'base.twig' %}
+
+{% set nav_active = 'properties' %}
+
+{% block body %}
+<main class="page u-page-md">
+    {% include 'components/breadcrumbs.twig' with { crumbs: seo.breadcrumbs } only %}
+
+    <h1>{{ landmark.heading }}</h1>
+    <p class="muted">
+        {% if near|length %}
+            {{ near|length }} verified listing{{ near|length == 1 ? '' : 's' }} within {{ landmark.distanceLabel(landmark.radiusM) }}
+            of {{ landmark.name }}, KSh {{ rent_min|number_format(0, '.', ',') }}–{{ rent_max|number_format(0, '.', ',') }} a month,
+            each confirmed vacant in the last 7 days.
+        {% else %}
+            Verified houses and shops within {{ landmark.distanceLabel(landmark.radiusM) }} of {{ landmark.name }}.
+        {% endif %}
+    </p>
+
+    {% if landmark.intro %}
+        {# Escaped in GuideText::toHtml. #}
+        <section class="card u-pad u-mt-4 guide-text">{{ landmark.introHtml|raw }}</section>
+    {% endif %}
+
+    <section class="home-map u-mt-4" aria-label="Map">
+        <div class="home-map__map js-mini-map" data-center="{{ map_center }}" data-tile="{{ tile_url }}"
+             data-pins="pins-data" data-shape="{{ shape_json }}" data-shape-radius="{{ landmark.radiusM }}"
+             role="img" aria-label="Map of {{ landmark.name }} and listings near it"></div>
+    </section>
+
+    <section class="u-mt-4" aria-label="Live listings">
+        <div class="section-head">
+            <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Live near {{ landmark.name }}</h2>
+            <span class="count">{% include 'components/icon.twig' with { name: 'circle-check' } only %} {{ near|length }}</span>
+        </div>
+        <div class="u-stack">
+            {% for n in near %}
+                <div class="near-item">
+                    <span class="near-item__distance">{% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ n.distance }} from {{ landmark.name }}</span>
+                    {% include 'components/listing-card.twig' with { listing: n.listing, now: now } only %}
+                </div>
+            {% else %}
+                <div class="card u-pad-lg u-center">
+                    <h3 class="card__title">Nothing live near {{ landmark.name }} right now</h3>
+                    <p class="muted">Vacancies get verified and posted as they open, check back soon, or browse the map.</p>
+                    <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    {% if reach|length %}
+        <section class="u-mt-4" aria-label="Areas within reach">
+            <h2>Areas within reach</h2>
+            <div class="chips">
+                {% for a in reach %}
+                    <a class="chip" href="/areas/{{ a.slug }}">{{ a.name }}</a>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+</main>
+<div id="pins-data" hidden data-pins="{{ pins_json }}"></div>
+{% endblock %}

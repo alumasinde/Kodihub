@@ -70,10 +70,12 @@
         </section>
     {% endif %}
 
-    {% if area.guide %}
-        <section class="card u-pad u-mt-4">
+    {% if guide_intro %}
+        {# Escaped in GuideText::toHtml — staff text can never carry markup. #}
+        <section class="card u-pad u-mt-4 guide-text">
             <h2 class="u-flush-head">About {{ area.name }}</h2>
-            <p>{{ area.guide }}</p>
+            {{ guide_intro|raw }}
+            <p><a href="/areas/{{ area.slug }}">Read the {{ area.name }} guide {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a></p>
         </section>
     {% endif %}
 

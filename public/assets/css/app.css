@@ -1379,3 +1379,17 @@ body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100
 .renewal__result p { margin: 0; }
 .renewal__result .badge { justify-self: start; }
 .renewal__sms { font-size: .875rem; }
+
+/* ---- S3: area guides, landmarks, content editor ---- */
+.guide-text p { margin: 0 0 var(--space-2); }
+.guide-text ul { margin: 0 0 var(--space-2); padding-left: 1.25rem; }
+.guide-text h3 { margin: var(--space-3) 0 var(--space-1); font-size: 1rem; }
+.near-item { display: grid; gap: var(--space-1); }
+.near-item__distance { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted); font-size: 0.875rem; }
+.admin-split { display: grid; gap: var(--space-4); }
+@media (min-width: 60rem) { .admin-split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+.point-map { position: relative; height: 24rem; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; isolation: isolate; }
+.point-map__map { position: absolute; inset: 0; }
+.revision-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.revision-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 0.875rem; }
+.field textarea[aria-invalid="true"], .field input[aria-invalid="true"] { border-color: var(--danger); }

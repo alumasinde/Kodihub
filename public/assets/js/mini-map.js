@@ -19,7 +19,20 @@ function init(el) {
     drawClustered(map, layer, pins);
     map.on('zoomend', () => drawClustered(map, layer, pins));
 
-    if (pins.length > 1) {
+    // Landmark pages (S3): data-shape holds [[lat,lng],…] — one point draws a circle, several a trail.
+    const shape = readShape(el.dataset.shape);
+    if (shape.length) {
+        const radius = Number(el.dataset.shapeRadius) || 0;
+        if (shape.length > 1) L.polyline(shape, { color: '#ea580c', weight: 4, interactive: false }).addTo(map);
+        for (const p of shape) {
+            if (radius) L.circle(p, { radius, color: '#ea580c', weight: 1, fillOpacity: 0.05, interactive: false }).addTo(map);
+            L.circleMarker(p, { radius: 7, color: '#fff', weight: 2, fillColor: '#ea580c', fillOpacity: 1, interactive: false }).addTo(map);
+        }
+    }
+
+    if (shape.length && !pins.length) {
+        map.fitBounds(L.latLngBounds(shape).pad(0.5), { maxZoom: 15 });
+    } else if (pins.length > 1) {
         map.fitBounds(pins.map((p) => [p.lat, p.lng]), { padding: [28, 28], maxZoom: 15 });
     } else if (pins.length === 1) {
         map.setView([pins[0].lat, pins[0].lng], 15);
@@ -28,4 +41,15 @@ function init(el) {
 
     // The container can be laid out after Leaflet measured it (grids, fonts): re-measure once.
     requestAnimationFrame(() => map.invalidateSize());
+}
+
+function readShape(value) {
+    try {
+        const parsed = JSON.parse(value || '[]');
+        return Array.isArray(parsed)
+            ? parsed.filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))
+            : [];
+    } catch {
+        return [];
+    }
 }

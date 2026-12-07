@@ -1,0 +1,43 @@
+{% extends 'base.twig' %}
+
+{% block title %}Landmarks · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Landmarks</h1>
+            <p class="muted">Malls, roads and campuses people search "near". A page is indexed once 3 or more live listings are within reach.</p>
+        </div>
+        <div class="u-row">
+            <a class="btn btn--ghost" href="/admin/areas">Area guides</a>
+            <a class="btn" href="/admin/landmarks/new">{% include 'components/icon.twig' with { name: 'plus' } only %} New landmark</a>
+        </div>
+    </div>
+
+    {% if rows is empty %}
+        <div class="empty-state u-mt-4"><p>No landmarks yet.</p></div>
+    {% else %}
+        <div class="u-stack u-mt-4">
+            {% for l in rows %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <h3 class="card__title"><a href="/admin/landmarks/{{ l.slug }}">{{ l.name }}</a></h3>
+                            <p class="card__meta">{{ l.typeLabel }} · {{ l.points|length }} point{{ l.points|length == 1 ? '' : 's' }} · {{ l.radiusM }} m · {{ l.liveCount }} live · <span class="mono">{{ l.url }}</span></p>
+                        </div>
+                        {% if not l.isPublished %}
+                            {% include 'components/badge.twig' with { label: 'Draft', tone: 'warn' } only %}
+                        {% elseif l.indexable %}
+                            {% include 'components/badge.twig' with { label: 'Live · indexed', tone: 'verified' } only %}
+                        {% else %}
+                            {% include 'components/badge.twig' with { label: 'Live · not indexed', tone: 'plain' } only %}
+                        {% endif %}
+                        <a class="btn btn--ghost btn--sm" href="/admin/landmarks/{{ l.slug }}">Edit</a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+{% endblock %}

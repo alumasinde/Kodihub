@@ -1,0 +1,66 @@
+{% extends 'base.twig' %}
+
+{% block title %}Area guides · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Area guides</h1>
+            <p class="muted">{{ total }} area{{ total == 1 ? '' : 's' }} match. Areas with live listings come first.</p>
+        </div>
+        <a class="btn btn--ghost" href="/admin/landmarks">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Landmarks</a>
+    </div>
+
+    <form method="get" action="/admin/areas" class="card u-pad">
+        <div class="u-row">
+            <div class="field u-grow">
+                <label for="f-q">Search</label>
+                <input id="f-q" name="q" type="search" value="{{ filters.q|default('') }}" placeholder="Area or county" autocomplete="off">
+            </div>
+            <div class="field">
+                <label for="f-state">Guide</label>
+                <select id="f-state" name="state">
+                    <option value="">Any</option>
+                    {% for s in [{code: 'needs', label: 'Needs a guide (has listings)'}, {code: 'none', label: 'No guide'}, {code: 'draft', label: 'Draft only'}, {code: 'changed', label: 'Unpublished changes'}, {code: 'published', label: 'Published'}] %}
+                        <option value="{{ s.code }}" {% if filters.state|default('') == s.code %}selected{% endif %}>{{ s.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'search' } only %} Filter</button>
+    </form>
+
+    {% if rows is empty %}
+        <div class="empty-state u-mt-4"><p>No areas match.</p></div>
+    {% else %}
+        <div class="u-stack u-mt-4">
+            {% for r in rows %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <h3 class="card__title"><a href="/admin/areas/{{ r.area.slug }}">{{ r.area.name }}</a></h3>
+                            <p class="card__meta">{{ r.area.level|capitalize }}{% if r.area.parentName %} in {{ r.area.parentName }}{% endif %} · {{ r.live }} live · {{ r.words }} words</p>
+                        </div>
+                        {% set tone = { none: 'plain', draft: 'warn', changed: 'warn', published: 'verified' }[r.state] %}
+                        {% set label = { none: 'No guide', draft: 'Draft', changed: 'Unpublished changes', published: 'Published' }[r.state] %}
+                        {% include 'components/badge.twig' with { label: label, tone: tone } only %}
+                        <a class="btn btn--ghost btn--sm" href="/admin/areas/{{ r.area.slug }}">Edit</a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+
+        {% if page > 1 or has_more %}
+            <div class="u-row u-mt-4">
+                {% if page > 1 %}
+                    <a class="btn btn--ghost btn--sm" href="/admin/areas?{{ filters|merge({page: page - 1})|url_encode }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
+                {% endif %}
+                {% if has_more %}
+                    <a class="btn btn--ghost btn--sm u-ml-auto" href="/admin/areas?{{ filters|merge({page: page + 1})|url_encode }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+                {% endif %}
+            </div>
+        {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

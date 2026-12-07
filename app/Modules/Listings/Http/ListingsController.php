@@ -15,6 +15,8 @@ use App\Modules\Listings\Listing;
 use App\Modules\Listings\ListingFilter;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Seo\AreaGuide;
+use App\Modules\Seo\AreaGuideRepository;
 use App\Modules\Seo\AreaRepository;
 use App\Modules\Seo\Seo;
 use App\Modules\Seo\SeoPage;
@@ -57,6 +59,8 @@ final class ListingsController
         private readonly string $mapTileUrl,
         private readonly string $appUrl,
         private readonly int $takenGraceDays,
+        private readonly AreaGuideRepository $guides,
+        private readonly int $minLive = 3,
     ) {
     }
 
@@ -381,9 +385,22 @@ final class ListingsController
      */
     private function browseAreas(): array
     {
+        // Only towns whose guide page is indexable (S3): a published guide of
+        // AreaGuide::MIN_WORDS, or enough live stock — every home link leads somewhere real.
+        $published = $this->guides->publishedSummaries();
+        $own = $this->listings->liveCountsByArea($this->clock->now()->modify('-' . Listing::LIVE_DAYS . ' days'));
+        $children = $this->areas->activeChildMap();
         $out = [];
         foreach ($this->areas->selectable() as $area) {
-            if ($area->level === 'town') {
+            if ($area->level !== 'town') {
+                continue;
+            }
+            $live = $own[$area->id] ?? 0;
+            foreach ($children[$area->id] ?? [] as $child) {
+                $live += $own[$child] ?? 0;
+            }
+            $words = $published[$area->id]['words'] ?? 0;
+            if ($words >= AreaGuide::MIN_WORDS || $live >= $this->minLive) {
                 $out[$area->parentName ?? 'Other'][] = ['name' => $area->name, 'slug' => $area->slug];
             }
         }
