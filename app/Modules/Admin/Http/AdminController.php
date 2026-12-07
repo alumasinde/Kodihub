@@ -105,6 +105,13 @@ final class AdminController
     }
 
     /** @param array<string, string> $vars */
+    public function removePassword(Request $request, array $vars): Response
+    {
+        return $this->act($request, $vars, fn (User $admin, User $target, ?string $note, AuditActor $actor): string
+            => $this->service->removePassword($admin, $target, $note, $actor));
+    }
+
+    /** @param array<string, string> $vars */
     public function setRoles(Request $request, array $vars): Response
     {
         $admin = $request->attribute('user');

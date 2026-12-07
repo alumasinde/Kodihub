@@ -49,6 +49,17 @@ return [
             ['limit' => 5, 'window' => 3600, 'scope' => 'phone'],
             ['limit' => 10, 'window' => 3600, 'scope' => 'ip'],
         ],
+        // Staff password: per IP and per address, so one bot cannot spray many accounts
+        // and many bots cannot hammer one account (the account also locks after 5).
+        'login.password' => [
+            ['limit' => 5, 'window' => 300, 'scope' => 'ip'],
+            ['limit' => 20, 'window' => 3600, 'scope' => 'ip'],
+            ['limit' => 10, 'window' => 3600, 'scope' => 'email'],
+        ],
+        'account.security' => [
+            ['limit' => 5, 'window' => 900, 'scope' => 'user'],
+            ['limit' => 20, 'window' => 86400, 'scope' => 'user'],
+        ],
         'login.verify' => [
             ['limit' => 5, 'window' => 300, 'scope' => 'ip'],
             ['limit' => 20, 'window' => 3600, 'scope' => 'ip'],

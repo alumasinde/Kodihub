@@ -99,6 +99,38 @@ final class AdminService
     }
 
     /**
+     * Removes password sign-in (lost laptop, staff leaving, suspected leak) and
+     * signs the account out everywhere. They can still sign in with an SMS code
+     * and set a new password, so this is a reset, not a lockout.
+     *
+     * @return 'password-removed'|'already'
+     */
+    public function removePassword(User $admin, User $target, ?string $note, AuditActor $actor): string
+    {
+        if ($target->id === $admin->id) {
+            throw HttpException::badRequest('Change your own password under Account security.');
+        }
+        if (!$target->hasPassword) {
+            return 'already';
+        }
+        $note = self::cleanNote($note);
+        $now = $this->clock->now();
+
+        $this->users->transaction(function () use ($admin, $target, $note, $actor, $now): void {
+            $this->users->setPasswordHash($target->id, null, $admin->id, $now);
+            $kicked = $this->sessions->deleteForUser($target->id);
+            $this->audit->record('user.password_removed', 'user', (string) $target->id, [
+                'note' => $note,
+                'sessions_killed' => $kicked,
+            ], $actor);
+        });
+
+        $this->notifications->send(Recipient::user($target->id, $target->phone), 'password_removed', []);
+
+        return 'password-removed';
+    }
+
+    /**
      * Replace the account's roles with exactly this set. An admin cannot edit
      * their own roles (lockout), and the last admin cannot lose the role.
      *

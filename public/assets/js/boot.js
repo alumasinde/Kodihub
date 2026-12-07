@@ -12,6 +12,7 @@ import { initPinMaps, initAreaFilters } from './pin-map.js';
 import { initPointMaps } from './point-map.js';
 import { initDevUploads } from './upload.js';
 import { initGalleries } from './gallery.js';
+import { initTurnstile } from './turnstile.js';
 
 const LEAFLET_CSS = '/assets/vendor/leaflet/1.9.4/leaflet.css';
 const LEAFLET_JS = '/assets/vendor/leaflet/1.9.4/leaflet.js';
@@ -44,6 +45,7 @@ function boot(root) {
     initPhotoUploads(root);
     initAreaFilters(root);
     initDevUploads(root);
+    initTurnstile(root);
 
     if (root.querySelector?.(MAP_SELECTOR) || (root.nodeType === 1 && root.matches(MAP_SELECTOR))) {
         ensureLeaflet().then(() => {

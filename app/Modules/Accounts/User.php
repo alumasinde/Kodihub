@@ -28,6 +28,7 @@ final class User
         public readonly ?string $suspendedAt,
         public readonly array $roles,
         public readonly array $permissions,
+        public readonly bool $hasPassword = false,
     ) {
     }
 

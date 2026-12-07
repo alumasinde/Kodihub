@@ -24,6 +24,7 @@ use App\Core\View;
 use App\Modules\Accounts\AuthService;
 use App\Modules\Accounts\AuthSessionRepository;
 use App\Modules\Accounts\Http\LoginController;
+use App\Modules\Accounts\Http\SecurityController;
 use App\Modules\Accounts\LoginCodeRepository;
 use App\Modules\Accounts\Middleware\AuthMiddleware;
 use App\Modules\Accounts\Middleware\PermissionMiddleware;
@@ -85,6 +86,7 @@ use App\Shared\Notifications\Jobs\RouteInboundJob;
 use App\Shared\Notifications\Jobs\SendNotificationJob;
 use App\Shared\Notifications\NotificationPolicy;
 use App\Shared\Notifications\NotificationRepository;
+use App\Shared\Notifications\DevSmsFile;
 use App\Shared\Notifications\NotificationService;
 use App\Shared\Notifications\QuietHours;
 use App\Shared\Notifications\SmsKeywords;
@@ -515,7 +517,19 @@ return [
             $clock,
             $config->int('notifications.daily_cap', 5),
             $config->int('notifications.sms_max_segments', 3),
+            $c->get('notifications.dev_file'),
         );
+    },
+
+    // Dev only: every SMS also lands in sms.txt at once (codes readable without a worker). Never in production.
+    'notifications.dev_file' => static function (Container $c): ?DevSmsFile {
+        $config = $c->get('config');
+        $file = $config->string('notifications.dev_file', '');
+        if ($file === '' || $config->string('app.env') === 'production') {
+            return null;
+        }
+
+        return new DevSmsFile($file);
     },
 
     'notifications.inbound' => static function (Container $c): InboundSmsService {
@@ -862,6 +876,8 @@ return [
             $c->get('config')->string('app.name', 'KodiHub'),
         );
     },
+
+    'controller.security' => static fn (Container $c): SecurityController => new SecurityController($c->get('view'), $c->get('auth')),
 
     // ---- Buildings (design §5, §10 flow D) -----------------------------------------------
 

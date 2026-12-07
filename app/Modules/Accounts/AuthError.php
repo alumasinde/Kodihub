@@ -29,6 +29,17 @@ final class AuthError extends RuntimeException
         return new self('That authenticator code is not right. Try again.');
     }
 
+    /** One message for unknown email, wrong password, locked, suspended or non-staff: nothing leaks. */
+    public static function badPassword(): self
+    {
+        return new self('Email or password is not right. After 5 wrong tries, password sign-in locks for 30 minutes; you can still sign in with an SMS code.');
+    }
+
+    public static function invalid(string $message): self
+    {
+        return new self($message);
+    }
+
     public static function namesRequired(): self
     {
         return new self('This number is new here, enter your first and last name to create the account.');

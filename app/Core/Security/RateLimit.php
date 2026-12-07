@@ -54,6 +54,7 @@ final class RateLimit implements ParametrizedMiddleware
             'ip' => $ip,
             'visitor' => $this->hasher->visitor($request->clientIp(), $request->header('User-Agent') ?? ''),
             'phone' => $request->input('phone') ?? $ip,
+            'email' => is_string($email = $request->input('email')) && trim($email) !== '' ? 'e:' . mb_strtolower(trim($email)) : $ip,
             'user' => $this->userKey($request) ?? $ip,
             default => $ip,
         };

@@ -13,6 +13,7 @@ return static function (Router $r, Container $c): void {
     $r->get('/admin/users/{id:[0-9A-Za-z]{26}}', 'controller.admin@user', ['auth', 'perm:admin.access']);
     $r->post('/admin/users/{id:[0-9A-Za-z]{26}}/suspend', 'controller.admin@suspend', ['auth', 'perm:user.manage']);
     $r->post('/admin/users/{id:[0-9A-Za-z]{26}}/unsuspend', 'controller.admin@unsuspend', ['auth', 'perm:user.manage']);
+    $r->post('/admin/users/{id:[0-9A-Za-z]{26}}/password/remove', 'controller.admin@removePassword', ['auth', 'perm:user.manage']);
     $r->post('/admin/users/{id:[0-9A-Za-z]{26}}/roles', 'controller.admin@setRoles', ['auth', 'perm:user.manage']);
     $r->get('/admin/audit', 'controller.admin@audit', ['auth', 'perm:admin.access']);
 };

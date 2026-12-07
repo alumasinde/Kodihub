@@ -18,7 +18,8 @@ final class UserRepository
     use Transactional;
 
     private const COLUMNS = 'u.id, u.public_id, u.first_name, u.last_name, u.phone_e164, u.email,
-        u.phone_verified_at, u.totp_secret_enc IS NOT NULL AS totp_enrolled, u.trust_score, u.suspended_at';
+        u.phone_verified_at, u.totp_secret_enc IS NOT NULL AS totp_enrolled, u.trust_score, u.suspended_at,
+        u.password_hash IS NOT NULL AS has_password';
 
     /** @param PDO|Closure(): PDO $db */
     public function __construct(
@@ -124,6 +125,89 @@ final class UserRepository
             ->execute(['secret' => $sealedSecret, 'now' => Time::toDb($now), 'id' => $userId]);
     }
 
+    /** Emails are stored lower-cased (Password::normalizeEmail), so this is an exact match on the unique key. */
+    public function findByEmail(string $email): ?User
+    {
+        $stmt = $this->db()->prepare('SELECT ' . self::COLUMNS . ' FROM users u WHERE u.email = :email AND u.deleted_at IS NULL');
+        $stmt->execute(['email' => $email]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
+    /** True when another live or deleted account already holds the address (the column is UNIQUE). */
+    public function emailTaken(string $email, int $exceptUserId): bool
+    {
+        $stmt = $this->db()->prepare('SELECT 1 FROM users WHERE email = :email AND id <> :id');
+        $stmt->execute(['email' => $email, 'id' => $exceptUserId]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    public function setEmail(int $userId, ?string $email, ?int $byUserId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare('UPDATE users SET email = :email, updated_at = :now, updated_by = :by WHERE id = :id')
+            ->execute(['email' => $email, 'now' => Time::toDb($now), 'by' => $byUserId, 'id' => $userId]);
+    }
+
+    /**
+     * Password row for a sign-in check, read with FOR UPDATE inside the caller's
+     * transaction so parallel guesses count one by one.
+     *
+     * @return array{hash: ?string, failed: int, locked_until: ?string}
+     */
+    public function passwordState(int $userId, bool $lock = false): array
+    {
+        $stmt = $this->db()->prepare('SELECT password_hash, password_failed_count, password_locked_until FROM users WHERE id = :id' . ($lock ? ' FOR UPDATE' : ''));
+        $stmt->execute(['id' => $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return ['hash' => null, 'failed' => 0, 'locked_until' => null];
+        }
+
+        return [
+            'hash' => is_string($row['password_hash']) && $row['password_hash'] !== '' ? $row['password_hash'] : null,
+            'failed' => (int) $row['password_failed_count'],
+            'locked_until' => $row['password_locked_until'] === null ? null : (string) $row['password_locked_until'],
+        ];
+    }
+
+    /**
+     * Counts a wrong password. The max-th failure in a row locks the account until
+     * $lockUntil and restarts the count.
+     */
+    public function recordPasswordFailure(int $userId, int $max, DateTimeImmutable $lockUntil): void
+    {
+        // locked_until is assigned first and both read the old count, so MariaDB and MySQL agree.
+        $this->db()->prepare(
+            'UPDATE users SET
+                password_locked_until = CASE WHEN password_failed_count + 1 >= :max THEN :until ELSE password_locked_until END,
+                password_failed_count = CASE WHEN password_failed_count + 1 >= :max2 THEN 0 ELSE password_failed_count + 1 END
+             WHERE id = :id'
+        )->execute(['max' => $max, 'max2' => $max, 'until' => Time::toDb($lockUntil), 'id' => $userId]);
+    }
+
+    public function clearPasswordFailures(int $userId): void
+    {
+        $this->db()->prepare('UPDATE users SET password_failed_count = 0, password_locked_until = NULL WHERE id = :id AND (password_failed_count > 0 OR password_locked_until IS NOT NULL)')
+            ->execute(['id' => $userId]);
+    }
+
+    /** Stores a new hash (or null to remove password sign-in) and clears any lockout. */
+    public function setPasswordHash(int $userId, ?string $hash, ?int $byUserId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare(
+            'UPDATE users SET password_hash = :hash, password_changed_at = :changed, password_failed_count = 0,
+                password_locked_until = NULL, updated_at = :now, updated_by = :by WHERE id = :id'
+        )->execute([
+            'hash' => $hash,
+            'changed' => $hash === null ? null : Time::toDb($now),
+            'now' => Time::toDb($now),
+            'by' => $byUserId,
+            'id' => $userId,
+        ]);
+    }
+
     /** @return string|null The sealed TOTP secret, or null when not enrolled. */
     public function totpSecret(int $userId): ?string
     {
@@ -209,6 +293,7 @@ final class UserRepository
             $row['suspended_at'] === null ? null : (string) $row['suspended_at'],
             $this->roles($id),
             $this->permissions($id),
+            (bool) $row['has_password'],
         );
     }
 

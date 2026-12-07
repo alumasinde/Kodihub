@@ -28,6 +28,10 @@ use DateTimeImmutable;
  */
 final class AuthService
 {
+    /** Wrong passwords in a row before password sign-in locks; SMS sign-in stays open. */
+    public const PASSWORD_MAX_ATTEMPTS = 5;
+    public const PASSWORD_LOCKOUT = 1800;
+
     public function __construct(
         private readonly UserRepository $users,
         private readonly LoginCodeRepository $codes,
@@ -122,10 +126,126 @@ final class AuthService
     }
 
     /**
+     * Staff email + password, the alternative first factor to the SMS code. TOTP
+     * still follows. Every failure gives the same message (unknown email, wrong
+     * password, locked, suspended, not staff) and costs the same hash check, so
+     * nothing reveals which emails have accounts.
+     */
+    public function checkPassword(mixed $email, string $password, Request $request): User
+    {
+        $email = Password::normalizeEmail($email);
+        $user = $email === null ? null : $this->users->findByEmail($email);
+        if ($user === null || $password === '' || strlen($password) > 4 * Password::MAX) {
+            Password::verify($password, null);
+            throw AuthError::badPassword();
+        }
+
+        $now = $this->clock->now();
+        $locked = false;
+        $ok = $this->users->transaction(function () use ($user, $password, $now, &$locked): bool {
+            $state = $this->users->passwordState($user->id, true);
+            if ($state['locked_until'] !== null && Time::fromDb($state['locked_until']) > $now) {
+                Password::verify($password, null);
+
+                return false;
+            }
+            if (!Password::verify($password, $state['hash'])) {
+                $this->users->recordPasswordFailure($user->id, self::PASSWORD_MAX_ATTEMPTS, $now->modify('+' . self::PASSWORD_LOCKOUT . ' seconds'));
+                $locked = $state['hash'] !== null && $state['failed'] + 1 >= self::PASSWORD_MAX_ATTEMPTS;
+
+                return false;
+            }
+            $this->users->clearPasswordFailures($user->id);
+            if ($state['hash'] !== null && Password::needsRehash($state['hash'])) {
+                $this->users->setPasswordHash($user->id, Password::hash($password), $user->id, $now);
+            }
+
+            return true;
+        });
+
+        if ($locked) {
+            $this->audit->record('user.password_locked', 'user', $user->publicId, [], AuditActor::fromRequest($request, $this->hasher, null));
+            $this->notifications->send(Recipient::user($user->id, $user->phone), 'password_locked', []);
+        }
+        if (!$ok || !$user->isStaff() || $user->isSuspended()) {
+            throw AuthError::badPassword();
+        }
+
+        return $user;
+    }
+
+    /**
+     * Staff set or change their sign-in email and password. Needs a fresh
+     * authenticator code (the session alone is not enough), signs out every other
+     * device, audits, and tells the phone by SMS.
+     *
+     * @return 'saved'|'unchanged'
+     */
+    public function updateCredentials(User $user, mixed $email, string $password, string $confirm, string $totp, Session $session, Request $request): string
+    {
+        if (!$user->isStaff()) {
+            throw AuthError::invalid('Only staff accounts sign in with a password.');
+        }
+        $email = Password::normalizeEmail($email);
+        if ($email === null) {
+            throw AuthError::invalid('Enter a valid email address.');
+        }
+        $changingPassword = $password !== '' || $confirm !== '';
+        if (!$changingPassword && !$user->hasPassword) {
+            throw AuthError::invalid('Choose a password.');
+        }
+        if ($changingPassword) {
+            $problem = Password::problem($password, $email, $user->phone->e164(), $user->firstName, $user->lastName);
+            if ($problem !== null) {
+                throw AuthError::invalid($problem);
+            }
+            if (!hash_equals($password, $confirm)) {
+                throw AuthError::invalid('The two passwords do not match.');
+            }
+        }
+        $emailChanged = $email !== $user->email;
+        if (!$emailChanged && !$changingPassword) {
+            return 'unchanged';
+        }
+        if ($emailChanged && $this->users->emailTaken($email, $user->id)) {
+            throw AuthError::invalid('That email is used by another account.');
+        }
+        // Re-authenticate last, after the cheap checks, so a typo does not burn a code.
+        $this->verifyTotp($user, $totp, $request);
+
+        $now = $this->clock->now();
+        $hash = $changingPassword ? Password::hash($password) : null;
+        $actor = AuditActor::fromRequest($request, $this->hasher, $user->id);
+        $kicked = $this->users->transaction(function () use ($user, $email, $emailChanged, $hash, $session, $now, $actor): int {
+            if ($emailChanged) {
+                $this->users->setEmail($user->id, $email, $user->id, $now);
+            }
+            if ($hash !== null) {
+                $this->users->setPasswordHash($user->id, $hash, $user->id, $now);
+            }
+            $kicked = $this->sessions->deleteAllExcept($user->id, $session->id());
+            $this->audit->record('user.credentials_changed', 'user', $user->publicId, [
+                'email_changed' => $emailChanged,
+                'password_changed' => $hash !== null,
+                'first_password' => $hash !== null && !$user->hasPassword,
+                'sessions_killed' => $kicked,
+            ], $actor);
+
+            return $kicked;
+        });
+
+        $this->notifications->send(Recipient::user($user->id, $user->phone), 'password_changed', [
+            'when' => $kicked > 0 ? ' and other devices were signed out' : '',
+        ]);
+
+        return 'saved';
+    }
+
+    /**
      * Completes a sign-in: new session id, sessions-table row, session data.
      * For staff this runs only after `verifyTotp`/`enrollTotp` succeeds.
      */
-    public function login(User $user, Session $session, Request $request): void
+    public function login(User $user, Session $session, Request $request, string $method = 'sms'): void
     {
         $session->regenerate();
         $session->set('user_id', $user->id);
@@ -140,7 +260,7 @@ final class AuthService
             $now,
         );
 
-        $this->audit->record('user.logged_in', 'user', $user->publicId, [], AuditActor::fromRequest($request, $this->hasher, $user->id));
+        $this->audit->record('user.logged_in', 'user', $user->publicId, ['method' => $method], AuditActor::fromRequest($request, $this->hasher, $user->id));
     }
 
     /** Staff second factor: checks the authenticator code against the sealed secret. */

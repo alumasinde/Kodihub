@@ -20,6 +20,8 @@
         {% include 'components/toast.twig' with { tone: 'warn', message: 'No change — the account was already in that state.' } only %}
     {% elseif done == 'roles' %}
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Roles updated.' } only %}
+    {% elseif done == 'password-removed' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Password removed. They are signed out and can set a new one after an SMS sign-in.' } only %}
     {% elseif done == 'roles-same' %}
         {% include 'components/toast.twig' with { tone: 'warn', message: 'No change — those are the roles already.' } only %}
     {% endif %}
@@ -44,6 +46,9 @@
                     {% endif %}
                     {% if target.totpEnrolled %}
                         {% include 'components/badge.twig' with { label: 'TOTP on', tone: 'plain', icon: 'key-round' } only %}
+                    {% endif %}
+                    {% if target.hasPassword %}
+                        {% include 'components/badge.twig' with { label: 'Password set', tone: 'plain', icon: 'key-round' } only %}
                     {% endif %}
                 </div>
             </div>
@@ -76,6 +81,13 @@
                     </form>
                 {% else %}
                     <p class="muted">Admin accounts cannot be suspended here.</p>
+                {% endif %}
+                {% if target.hasPassword %}
+                    <form method="post" action="/admin/users/{{ target.publicId }}/password/remove">
+                        {{ csrf_field() }}
+                        <input type="text" name="note" maxlength="255" placeholder="Why (optional)" aria-label="Reason">
+                        <button class="btn btn--sm btn--ghost" type="submit">{% include 'components/icon.twig' with { name: 'key-round' } only %} Remove password</button>
+                    </form>
                 {% endif %}
             </div>
 

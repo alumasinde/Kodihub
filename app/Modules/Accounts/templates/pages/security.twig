@@ -1,0 +1,49 @@
+{% extends 'base.twig' %}
+{% block title %}Account security · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Account security</h1>
+    <p class="muted">Staff can sign in with an SMS code or with email and password. Both are followed by your authenticator code.</p>
+
+    {% if done == 'saved' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Saved. Other devices were signed out, and we sent an SMS to your phone.' } only %}
+    {% elseif done == 'unchanged' %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'Nothing changed.' } only %}
+    {% endif %}
+    {% if error is defined and error %}
+        {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+    {% endif %}
+
+    <div class="card u-pad">
+        <p><b>Phone</b> <span class="mono">{{ account.phone.e164 }}</span></p>
+        <p><b>Email</b> {{ account.email ?: 'not set' }}</p>
+        <p><b>Password</b> {{ account.hasPassword ? 'set' : 'not set' }}</p>
+        <p><b>Authenticator</b> {{ account.totpEnrolled ? 'on' : 'off' }}</p>
+    </div>
+
+    <form method="post" action="/account/security" class="u-mt-4" autocomplete="off">
+        {{ csrf_field() }}
+        <div class="field">
+            <label for="email">Sign-in email</label>
+            <input id="email" name="email" type="email" autocomplete="username" maxlength="190" value="{{ email }}" required>
+        </div>
+        <div class="field">
+            <label for="password">{{ account.hasPassword ? 'New password (leave blank to keep it)' : 'Password' }}</label>
+            <input id="password" name="password" type="password" autocomplete="new-password"
+                   minlength="{{ min_length }}" maxlength="128" {% if not account.hasPassword %}required{% endif %}>
+            <small class="muted">At least {{ min_length }} characters. A few unrelated words is strong and easy to remember.</small>
+        </div>
+        <div class="field">
+            <label for="password_confirm">Repeat the password</label>
+            <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" maxlength="128">
+        </div>
+        <div class="field">
+            <label for="code">Authenticator code</label>
+            <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                   pattern="\d{6}" maxlength="6" placeholder="123456" required>
+        </div>
+        <button class="btn" type="submit">Save</button>
+    </form>
+</main>
+{% endblock %}

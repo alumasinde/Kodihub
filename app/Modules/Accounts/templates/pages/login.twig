@@ -1,12 +1,7 @@
 {% extends 'base.twig' %}
 {% block title %}Sign in · {{ app.name }}{% endblock %}
 
-{% block head %}
-    {% if turnstile_site_key %}
-        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-    {% endif %}
-{% endblock %}
-
+{# Turnstile is rendered by boot.js (turnstile.js) so it survives htmx swaps. #}
 {% block body %}
 <main class="page u-page-sm">
     <h1>Sign in</h1>
@@ -39,5 +34,7 @@
 
         <button class="btn" type="submit">Text me the code</button>
     </form>
+
+    <p class="muted u-mt-4">Staff? <a href="/login/password?next={{ next|default('/')|url_encode }}">Sign in with email and password</a>.</p>
 </main>
 {% endblock %}

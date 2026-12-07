@@ -11,3 +11,4 @@ Thumbs.db
 /var/sessions/
 .phpunit.result.cache
 /var/tmp-photos/
+/sms.txt

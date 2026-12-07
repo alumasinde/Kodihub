@@ -30,6 +30,7 @@ final class NotificationService
         private readonly Clock $clock,
         private readonly int $dailyCap = 5,
         private readonly int $maxSegments = 3,
+        private readonly ?DevSmsFile $devFile = null,
     ) {
     }
 
@@ -55,7 +56,7 @@ final class NotificationService
         $phone = $to->phone->e164();
         $critical = $this->policy->isCritical($template);
 
-        return $this->repo->transaction(function () use ($to, $template, $rendered, $channel, $phone, $critical, $now): SendOutcome {
+        $outcome = $this->repo->transaction(function () use ($to, $template, $rendered, $channel, $phone, $critical, $now): SendOutcome {
             $reason = $critical ? null : $this->suppressionReason($channel, $phone, $now);
             $status = $reason === null ? 'queued' : 'suppressed';
 
@@ -76,6 +77,10 @@ final class NotificationService
 
             return new SendOutcome($id, $status, null, $delay);
         });
+
+        $this->devFile?->write($phone, $template, $rendered->body, $params, $outcome->reason ?? $outcome->status, $outcome->delaySeconds, $now);
+
+        return $outcome;
     }
 
     private function suppressionReason(string $channel, string $phone, \DateTimeImmutable $now): ?string

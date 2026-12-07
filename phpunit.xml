@@ -19,6 +19,8 @@
         <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_DEBUG" value="true" force="true"/>
         <env name="APP_URL" value="http://kodihub.co.ke" force="true"/>
+        <env name="SMS_DEV_FILE" value="off" force="true"/>
+        <env name="TURNSTILE_SECRET" value="" force="true"/>
         <env name="APP_KEY" value="0000000000000000000000000000000000000000000000000000000000000001" force="true"/>
     </php>
 </phpunit>

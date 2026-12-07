@@ -414,7 +414,8 @@ TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth →
 - **Login codes:** 6 digits, stored as an HMAC hash, valid 5 minutes, maximum 5 tries, then the phone is locked for 30 minutes.
 - **SMS-pumping protection:** only `+254` numbers, Turnstile before any code is sent, and caps per phone, per IP and per day.
 - **Sessions:** Secure, HttpOnly, SameSite=Lax; a new session ID on login; idle timeout of 30 minutes for staff and 7 days for caretakers; users can sign out other devices.
-- **Staff (admin, moderator, field agent):** login code plus an authenticator-app code (TOTP); optional IP allowlist for `/admin`.
+- **Staff (admin, moderator, field agent, editor):** first factor is the SMS login code **or** email + password (`/login/password`); the second factor is always an authenticator-app code (TOTP). Optional IP allowlist for `/admin`.
+- **Staff passwords:** Argon2id (`password_hash`, rehashed on sign-in when the cost changes); 12–128 characters, no composition rules, but common passwords and ones built from the name, email or phone are refused. One message for every failure (unknown email, wrong password, locked, suspended, not staff), and an unknown email still costs a hash check, so nothing reveals which emails have accounts. 5 wrong in a row lock password sign-in for 30 minutes (SMS sign-in stays open) and text the owner (`password_locked`, capped). Rate limits: 5 per 5 minutes and 20 per hour per IP, 10 per hour per email. Set or changed only at `/account/security` with a fresh TOTP code; saving signs out every other device, audits `user.credentials_changed` and sends `password_changed` (critical). Forgot it: sign in with an SMS code, then set a new one. Admins can remove a password (`user.manage`): the account is signed out everywhere and told by SMS. Passwords never pass through a terminal or an admin: `user:create --email=` only sets the address.
 - **Access control:** role-based permissions. **Ownership is checked in the service layer:** a caretaker can only edit their own buildings and listings.
 - **CSRF:** a token on every POST form; webhooks are excluded and verified separately.
 - **Secrets:** `.env` sits outside `public/`. Secret fields (such as TOTP secrets) are encrypted with `APP_KEY` (libsodium).
@@ -578,6 +579,8 @@ POST /l/{public_id}/report
 POST /l/{public_id}/reveal      Returns phone + logs lead (rate limited)
 GET  /api/listings?bbox=&kind=&category=&max_move_in=&direct=&free_viewing=
 GET  /login · POST /login/code · POST /login/verify · POST /logout
+GET|POST /login/password         Staff email + password (then /login/totp)
+GET|POST /account/security       Staff: sign-in email + password (fresh TOTP to change)
 GET  /my/buildings · /my/listings · /my/listings/new
 POST /uploads/sign · POST /uploads/{id}/file (local/MySQL) · POST /uploads/complete · GET /uploads/{id}
 GET  /r/{token} · POST /r/{token}
@@ -904,3 +907,135 @@ Roads and malls are not areas (see the Areas section). A landmark is its own thi
 | S1 | after M11 | Seo head object, breadcrumbs, slugged listing URLs + JSON-LD, robots.txt, staging noindex |
 | S2 | after S1 | Landing route + template, `seo_pages` + `seo:refresh`, index gate, sitemap, homepage sections |
 | S3 | after M17 | Area guide editor and landmark pages ("near Two Rivers Mall") |
+
+---
+
+## 16. Phase 2 · A1: SMS alerts ("tell me when") (proposed, for review)
+
+A renter who finds nothing, or wants first pick, leaves their phone and what they want. When a matching vacancy goes live, they get one SMS with a link. This works on every phone and needs no approval beyond the SMS account. WhatsApp delivery comes later (A2), behind the same alerts.
+
+### What already exists
+
+- **Tables:** `alert_subscribers` (names, phone, `consent_id`) and `alerts` (a map box, kind, optional category and maximum move-in). Nothing uses them yet.
+- **SMS stack:** quiet hours, the 5-a-day cap, STOP/START, and inbound routers (FieldOps, then Renewals) are all in place.
+- **The gap:** `consents.user_id` is NOT NULL, but alert subscribers are renters without accounts.
+
+### Flow
+
+1. **Sign-up form.** It's a short "Tell me when" form with first name, last name and phone. What the renter wants is prefilled from the page they're on, and they can change it:
+
+   | Page | Area | Type | Budget |
+   |---|---|---|---|
+   | Landing page (`/bedsitters-for-rent-in-ruaka`) | The area's circle (area plus its estates) | The page's type | Optional max move-in |
+   | Area guide (`/areas/ruaka`) | The area's circle | Pick a kind or category | Optional |
+   | Landmark (`/near/two-rivers-mall`) | The landmark's reach | Pick | Optional |
+   | Map (`/map`) | The current viewport, capped like `/api/listings` | The current chips | The current max move-in |
+
+   The empty states on landing and landmark pages put the form first ("Nothing live right now. Tell me when one opens").
+2. **POST `/alerts`.** It's protected by Turnstile, CSRF and the rate limits below.
+   - It stores a pending subscriber and alert: not confirmed, and no consent yet.
+   - It sends `alert_confirm`: *"KodiHub: reply YES to get an SMS when a 1 Bedroom in Ruaka under KSh 40,000 is listed. STOP to opt out."*
+   - The page says "Check your phone and reply YES".
+3. **YES reply.** A new `AlertsInboundRouter`, third after FieldOps and Renewals, takes the phone's newest pending sign-up from the last 48 hours.
+   - In one transaction it writes a `consents` row (purpose `alerts`, by phone), sets `confirmed_at` and starts the 60-day expiry.
+   - It replies `alert_on`: *"Alert on. We'll text you when one is listed. Manage: {link}"*.
+   - A pending sign-up never confirmed within 48 hours is deleted by the prune job.
+4. **Matching (`alerts:send`, every 5 minutes, plus a run queued right after a listing goes live).** For each listing that went live since the last run, it finds active alerts whose box contains the building and whose kind, category and max move-in match.
+   - **Never sent twice:** a unique `alert_deliveries (alert_id, listing_id)` row means the same listing never alerts the same person twice.
+   - **No old stock:** only listings that went live after the alert was confirmed count. The renter can already see older ones on the page where they signed up.
+5. **The SMS.** Each subscriber gets at most one SMS per run, and at most 2 alert SMS a day; any more wait for the next run.
+   - One match: `alert_match` reads *"KodiHub: new 1 Bedroom in Ruaka, KSh 18,000/mo, move-in KSh 36,000. {listing link}"*.
+   - Several matches: `alert_matches` reads *"KodiHub: 3 new places match your alert (1 Bedroom, Ruaka). {link}"*.
+   - The link opens `/a/{token}`, the subscriber's page.
+   - Quiet hours and the shared 5-a-day cap still apply. A message held by quiet hours is checked again before sending, and dropped if the listing is no longer live.
+6. **`/a/{token}` (the manage page, no login).**
+   - It shows the alert's matches that are still live, the alert itself (for example "1 Bedroom in Ruaka under KSh 40,000"), when it expires, and buttons to pause, resume, extend 60 days or stop. Each button is a POST with CSRF.
+   - The token is 32 random bytes; only its sha256 is stored, the same as renewals.
+   - Responses are `no-store` and `noindex`, rate limited, and the phone number appears masked (`07•• ••• 678`).
+7. **Ending.**
+   - **STOP:** the existing STOP flow suppresses the number and withdraws its consents, which now includes phone-only consents, so alerts stop at once. START lifts the suppression but does not switch alerts back on; that takes a new sign-up and a new YES.
+   - **Expiry:** after 60 days the alert ends with one `alert_ended` SMS: *"Your KodiHub alert for … has ended. Set a new one: {link}"*.
+   - **Clean-up:** subscribers whose consent was withdrawn, or who were never confirmed, are deleted after 90 days (`alerts:prune`). Delivery rows go with them.
+
+### "Went live": the one event the matcher needs
+
+Today nothing records when a listing became visible. Add `listings.went_live_at`. The repository sets it inside the same UPDATE wherever a listing turns live:
+- `create` with status `active` (trusted or field-verified posts);
+- `setStatus('active')`, for moderator approval;
+- `activateFieldVerified`, when a caretaker replies YES to the field team;
+- `settleDispute(stillVacant)`;
+- `markVerified` when the previous confirmation was older than 7 days, so a lapsed unit has come back.
+
+A weekly renewal of a unit that was already live does **not** move it, so confirmations never re-alert anyone. The matcher reads `went_live_at > last run` (stored in `alert_runs`) and checks that the listing is live at that moment, using the M11 rule.
+
+### Data (migration `0061`)
+
+| Change | Why |
+|---|---|
+| `consents.user_id` NULL, add `phone_e164` (indexed), CHECK that one of the two is set | Renters consent without an account. STOP withdraws by phone, whether the consent has a user or only a phone. |
+| `alert_subscribers.consent_id` NULL; add `confirmed_at`, `token_hash` (unique, CHAR(64)), `last_alert_sent_at`; one row per phone (`uq_phone`) | Pending until YES. One manage link per phone. |
+| `alerts`: add `label` (VARCHAR 120, built from data and never typed by the renter), `area_id` NULL, `landmark_id` NULL, `source_path` (the page it came from), `expires_at`, `paused_at`, `ended_at`; index `(kind_id, min_lat, max_lat)` | Readable SMS and manage page; expiry; a fast box match. |
+| `alert_deliveries` (`alert_id`, `listing_id`, `notification_id` NULL, `created_at`), UNIQUE `(alert_id, listing_id)` | Never send the same listing twice; it also feeds the reports. |
+| `alert_runs` (`id`, `started_at`, `finished_at`, `watermark`, `matched`, `sent`) | The matcher's watermark. A run that crashes leaves the watermark where it was, so the next run retries. |
+| `listings.went_live_at` NULL + index | See above. It is backfilled with `last_verified_at` for listings that are live now, so the first run alerts nothing old. |
+
+There are no enums: the alert kind and category are lookup ids, as today, and alert state comes from the timestamps (`confirmed_at`, `paused_at`, `ended_at`, `expires_at`).
+
+### Limits and abuse (enterprise standard)
+
+| Threat | Control |
+|---|---|
+| Sign-up spam or SMS bombing someone else's phone | Turnstile; `rate:alert.signup` allows 5 per hour per IP, 3 per day per phone and 20 per day per IP. Only one pending confirmation per phone: a repeat within 10 minutes updates the pending row and sends nothing new. A number that never replied YES to 3 confirmations in 30 days gets no more (no SMS, same "check your phone" page, so nothing leaks). Suppressed numbers are refused silently. |
+| Too many alerts per person | At most 3 active alerts per phone. A fourth asks the renter to stop one first, from the manage page. |
+| Alert floods | At most 1 alert SMS per subscriber per run and 2 per day, on top of the shared 5-a-day cap and quiet hours. A whole run stops after `alerts.max_per_run` sends (default 500) and the next run carries on. |
+| Huge boxes that match everything | The box is capped like the map API (≤ 1° and inside Nairobi/Kiambu, as landmarks are), and kind is required. |
+| Guessing manage links | 256-bit token, only the sha256 stored, `rate:alert.manage` (30 a minute per IP), uniform 404 for unknown tokens, `no-store` and `noindex`. |
+| SQL injection and XSS | Prepared statements only; codes and ids are checked against lookups. The label is built server-side from lookup labels and area names, never from free text. Names are cleaned (control characters stripped, ≤ 60 characters) and only ever shown escaped. |
+| Privacy | The phone is masked on every page. Names appear only in staff views. Data is deleted 90 days after the consent ends. The consent text in the confirmation SMS is stored with the consent (purpose `alerts`, channel `sms`). |
+
+### Where it lives
+
+```
+app/Modules/Alerts/
+  Alert.php · AlertSubscriber.php       value objects; state from the timestamps
+  AlertRepository.php                   subscribers, alerts, deliveries, runs
+  AlertService.php                      subscribe, confirm, pause/resume/extend/stop, expire
+  AlertMatcher.php                      went_live watermark → matches → one SMS per subscriber
+  AlertsInboundRouter.php               YES confirms the newest pending sign-up
+  Http/AlertController.php              POST /alerts, GET/POST /a/{token}
+  routes.php · templates/ (form partial, check-your-phone, manage page)
+bin/console  alerts:send [--limit] · alerts:prune
+```
+
+- **Templates** in `config/messages.php` and `config/notifications.php`: `alert_confirm` (TTL 1 h), `alert_on`, `alert_match`, `alert_matches` (TTL 12 h, dropped if stale), and `alert_ended`.
+- **Queue:** `alerts.match` is queued after a listing goes live, which keeps alerts quick. The 5-minute cron is the safety net.
+- **Admin:** the back-office dashboard gets "Active alerts" and "Alert SMS · 7 days" counters, and the audit log records sign-up, confirm and stop (`alert.*`).
+
+### Tests
+
+- **`AlertsDatabaseTest`:**
+  - Sign-up sends the confirmation, and YES confirms it and writes a phone-only consent.
+  - A unit going live inside the box sends one `alert_match`; one outside the box, of the wrong kind or over budget sends nothing.
+  - A weekly renewal re-alerts nobody, while a lapsed unit coming back does.
+  - The same listing is never sent twice. Several matches go in one `alert_matches`, and the 2-a-day limit holds.
+  - STOP ends the alerts and START does not restart them.
+  - Expiry sends `alert_ended`. Pause and resume work, and so does a 4th alert being refused.
+  - The SMS-bombing guards hold, and the manage page is `no-store` and 404s unknown tokens.
+  - Over HTTP, sign-up needs CSRF and is rate limited.
+- **Unit tests:** label building, phone masking, and the `went_live_at` rules for each path into live.
+- **Spatial:** the box match runs on MariaDB and MySQL.
+
+### Open questions
+
+1. **Names:** the schema rule is first and last name. Should alert sign-up ask for both, or only a first name? I recommend both, kept short.
+2. **Expiry:** 60 days, with an extend button on the manage page?
+3. **Daily limit:** 2 alert SMS a day per renter, within the shared 5-a-day cap?
+
+### Milestones
+
+| Step | Content |
+|---|---|
+| A1 | This section: SMS alerts end to end |
+| A2 | WhatsApp channel (Meta Cloud API, `/hooks/whatsapp`, contact preferences, SMS fallback after 15 minutes); alerts and renewals use it when the renter prefers it |
+| A3 | Email via SES for staff (new-device sign-in, suspension and role notices), SNS bounce webhook |
+| A4 | Places admin (stages, supermarkets), so location facts show on listings |

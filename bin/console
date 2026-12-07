@@ -45,7 +45,7 @@ $commands = [
     'queue:failed'     => 'List failed jobs, newest first',
     'queue:retry'      => 'Put a failed job back on its queue: queue:retry <id|all>',
     'notify:test'      => 'Queue an SMS: notify:test <+2547…> [template, default test]',
-    'user:create'      => 'Create an account: user:create <+2547…> <first> <last> [--role=caretaker]',
+    'user:create'      => 'Create an account: user:create <+2547…> <first> <last> [--role=caretaker] [--email=a@b.co]',
     'reminders:send'   => 'Ask caretakers about units due their 7-day check (run hourly) [--limit=N]',
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
@@ -395,7 +395,7 @@ function cmd_notify_test(Kernel $kernel, string $to, string $template): int
         . ($outcome->delaySeconds > 0 ? ", waits {$outcome->delaySeconds}s for quiet hours to end" : '')
         . ".\n";
     if ($outcome->queued()) {
-        echo "Run `php bin/console queue:work --stop-when-empty`; with SMS_GATEWAY=log it lands in var/notifications.log.\n";
+        echo "Run `php bin/console queue:work --stop-when-empty`; it is already in sms.txt; the worker writes var/notifications.log.\n";
     }
 
     return 0;
@@ -413,9 +413,11 @@ function cmd_user_create(Kernel $kernel, array $args): int
     $first = trim((string) ($args[1] ?? ''));
     $last = trim((string) ($args[2] ?? ''));
     $role = option($args, 'role') ?? 'caretaker';
+    $emailOption = option($args, 'email');
+    $email = $emailOption === null ? null : \App\Modules\Accounts\Password::normalizeEmail($emailOption);
 
-    if ($phone === null || $first === '' || $last === '') {
-        fwrite(STDERR, "Usage: user:create <+2547…> <first name> <last name> [--role=caretaker]\n");
+    if ($phone === null || $first === '' || $last === '' || ($emailOption !== null && $email === null)) {
+        fwrite(STDERR, "Usage: user:create <+2547…> <first name> <last name> [--role=caretaker] [--email=name@example.com]\n");
 
         return 1;
     }
@@ -439,12 +441,20 @@ function cmd_user_create(Kernel $kernel, array $args): int
         return 1;
     }
 
+    if ($email !== null && $users->emailTaken($email, 0)) {
+        fwrite(STDERR, "{$email} belongs to another account.\n");
+
+        return 1;
+    }
+
+    // No password here: staff set their own after the first SMS + authenticator
+    // sign-in (/account/security), so a password never passes through a terminal or an admin.
     $now = $clock->now();
-    $user = $users->create($publicIds->generate(), $first, $last, $phone, null, $now);
+    $user = $users->create($publicIds->generate(), $first, $last, $phone, $email, $now);
     $users->addRole($user->id, $role);
     $users->markPhoneVerified($user->id, $now);
 
-    echo "Created {$user->publicId}: {$first} {$last} <{$phone->e164()}> role={$role}\n";
+    echo "Created {$user->publicId}: {$first} {$last} <{$phone->e164()}>" . ($email !== null ? " {$email}" : '') . " role={$role}\n";
 
     return 0;
 }

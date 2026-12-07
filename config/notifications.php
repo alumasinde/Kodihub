@@ -9,6 +9,14 @@ return [
     'sms_gateway' => Env::string('SMS_GATEWAY', 'log'),
     'log_file' => dirname(__DIR__) . '/var/notifications.log',
 
+    // Dev only (ignored in production): each SMS is also written to this file as soon as it is
+    // created, code first, so sign-in codes need no queue worker. SMS_DEV_FILE=off turns it off.
+    'dev_file' => match ($devFile = Env::string('SMS_DEV_FILE')) {
+        'off' => '',
+        '' => Env::string('SMS_GATEWAY', 'log') === 'log' ? dirname(__DIR__) . '/sms.txt' : '',
+        default => $devFile,
+    },
+
     'africastalking' => [
         'username' => Env::string('AT_USERNAME', ''), // 'sandbox' selects the sandbox API
         'api_key' => Env::string('AT_API_KEY', ''),
@@ -38,6 +46,11 @@ return [
         'moderation_alert' => ['queue' => 'high', 'ttl' => 86400],
         'account_suspended' => ['queue' => 'high', 'ttl' => 86400],
         'account_restored' => ['queue' => 'default', 'ttl' => 86400],
+        // Security notices: the account holder must hear about these even at night or over the cap.
+        'password_changed' => ['critical' => true, 'queue' => 'high', 'ttl' => 86400],
+        // Not critical: the daily cap stops a stranger using lockouts to flood the phone.
+        'password_locked' => ['queue' => 'high', 'ttl' => 3600],
+        'password_removed' => ['critical' => true, 'queue' => 'high', 'ttl' => 86400],
         'help' => ['queue' => 'default', 'ttl' => 3600],
         'test' => ['queue' => 'default'],
     ],

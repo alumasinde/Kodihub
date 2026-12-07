@@ -21,6 +21,8 @@ use Twig\Environment;
 /**
  * GET  /login          phone form (Turnstile + honeypot + min fill time)
  * POST /login/code     sends the SMS code
+ * GET  /login/password staff: email + password form (alternative to the SMS code)
+ * POST /login/password checks it; continues to /login/totp
  * GET  /login/verify   code form
  * POST /login/verify   checks the code; staff continue to /login/totp
  * GET  /login/totp     authenticator challenge (or first-time enrollment)
@@ -94,6 +96,57 @@ final class LoginController
     }
 
     /** @param array<string, string> $vars */
+    public function passwordForm(Request $request, array $vars): Response
+    {
+        return $this->page('pages/password.twig', $request, [
+            'next' => $this->safeNext($request),
+            'rendered_at' => $this->clock->now()->getTimestamp(),
+        ]);
+    }
+
+    /** @param array<string, string> $vars */
+    public function password(Request $request, array $vars): Response
+    {
+        $next = $this->safeNext($request);
+        $email = $request->input('email', '');
+        $fail = fn (string $error): Response => $this->page('pages/password.twig', $request, [
+            'error' => $error,
+            'next' => $next,
+            'email' => is_string($email) ? mb_substr($email, 0, 190) : '',
+            'rendered_at' => $this->clock->now()->getTimestamp(),
+        ], 422);
+
+        if ((string) $request->input('website', '') !== '') {
+            return Response::redirect('/login/password');
+        }
+        $renderedAt = (int) $request->input('rendered_at', '0');
+        if ($renderedAt <= 0 || $this->clock->now()->getTimestamp() - $renderedAt < self::MIN_FILL_SECONDS) {
+            return $fail('Please wait a moment and try again.');
+        }
+        if (!$this->turnstile->verify($request->input('cf-turnstile-response'), $request->clientIp())) {
+            return $fail('The anti-bot check failed. Please try again.');
+        }
+
+        $password = $request->body['password'] ?? '';
+        try {
+            $user = $this->auth->checkPassword($email, is_string($password) ? $password : '', $request);
+        } catch (AuthError $e) {
+            return $fail($e->getMessage());
+        }
+
+        // Same second step as the SMS route: no session until TOTP passes.
+        $session = $this->session($request);
+        $session->set('login_next', $next);
+        $session->set('login_method', 'password');
+        $session->set('totp_user_id', $user->id);
+        if (!$user->totpEnrolled) {
+            $session->set('totp_enroll_secret', Totp::generateSecret());
+        }
+
+        return Response::redirect('/login/totp');
+    }
+
+    /** @param array<string, string> $vars */
     public function verifyForm(Request $request, array $vars): Response
     {
         $phone = $this->pendingPhone($request);
@@ -141,6 +194,7 @@ final class LoginController
 
         if ($user->isStaff()) {
             // Second factor: staff can't be signed in until TOTP passes.
+            $this->session($request)->set('login_method', 'sms');
             $this->session($request)->set('totp_user_id', $user->id);
             if (!$user->totpEnrolled) {
                 $this->session($request)->set('totp_enroll_secret', Totp::generateSecret());
@@ -191,9 +245,11 @@ final class LoginController
             return $this->totpPage($request, $user, $e->getMessage(), 422);
         }
 
+        $method = $session->get('login_method') === 'password' ? 'password' : 'sms';
         $session->remove('totp_user_id');
         $session->remove('totp_enroll_secret');
-        $this->auth->login($user, $session, $request);
+        $session->remove('login_method');
+        $this->auth->login($user, $session, $request, $method);
 
         return Response::redirect($this->consumeNext($request));
     }

@@ -80,6 +80,7 @@
             {% if app.whatsapp %}<a class="wa" href="https://wa.me/{{ app.whatsapp }}" aria-label="Chat on WhatsApp">{% include 'components/icon.twig' with { name: 'whatsapp' } only %}</a>{% endif %}
             {% if viewer %}
                 <a class="signin" href="/my/listings">{% include 'components/icon.twig' with { name: 'user' } only %} {{ viewer.firstName }}</a>
+                {% if viewer.isStaff %}<a class="signin" href="/account/security" title="Account security" aria-label="Account security">{% include 'components/icon.twig' with { name: 'key-round' } only %}</a>{% endif %}
                 <form method="post" action="/logout" class="signout">{{ csrf_field() }}<button class="signin" type="submit">Sign out</button></form>
             {% else %}
                 <a class="signin" href="/login">Sign In</a>
