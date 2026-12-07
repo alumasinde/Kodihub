@@ -29,6 +29,10 @@ use App\Modules\Accounts\Middleware\AuthMiddleware;
 use App\Modules\Accounts\Middleware\PermissionMiddleware;
 use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
+use App\Modules\Admin\AdminRepository;
+use App\Modules\Admin\AdminService;
+use App\Modules\Admin\AuditRepository;
+use App\Modules\Admin\Http\AdminController;
 use App\Modules\Buildings\BuildingRepository;
 use App\Modules\Buildings\BuildingService;
 use App\Modules\Buildings\Http\BuildingsController;
@@ -1058,6 +1062,56 @@ return [
         $c->get('moderation.service'),
         $c->get('hasher'),
     ),
+
+    // ---- Admin (design §11 /admin: back office, suspend, audit views) --------------------------
+
+    'admin.repository' => static function (Container $c): AdminRepository {
+        return new AdminRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'admin.audit' => static function (Container $c): AuditRepository {
+        return new AuditRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        });
+    },
+
+    'admin.service' => static function (Container $c): AdminService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AdminService(
+            $c->get('accounts.users'),
+            $c->get('accounts.sessions'),
+            $c->get('notifications'),
+            $c->get('audit'),
+            $c->get('lookups'),
+            $clock,
+        );
+    },
+
+    'controller.admin' => static function (Container $c): AdminController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AdminController(
+            $c->get('view'),
+            $c->get('admin.repository'),
+            $c->get('admin.audit'),
+            $c->get('admin.service'),
+            $c->get('accounts.users'),
+            $c->get('listings.repository'),
+            $c->get('hasher'),
+            $clock,
+        );
+    },
 
     'controller.system' => static function (Container $c): SystemController {
         return new SystemController($c->get('view'));

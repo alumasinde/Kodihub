@@ -1,0 +1,145 @@
+{% extends 'base.twig' %}
+
+{% block title %}{{ target.fullName }} · Users · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">{{ target.fullName }}</h1>
+            <p class="muted"><span class="mono">{{ target.phone.e164 }}</span>{% if target.email %} · {{ target.email }}{% endif %}</p>
+        </div>
+        <a class="btn btn--ghost" href="/admin/users">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Users</a>
+    </div>
+
+    {% if done == 'suspended' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Suspended — they are signed out everywhere and their units are off the map.' } only %}
+    {% elseif done == 'restored' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Account restored.' } only %}
+    {% elseif done == 'already' %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'No change — the account was already in that state.' } only %}
+    {% elseif done == 'roles' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Roles updated.' } only %}
+    {% elseif done == 'roles-same' %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'No change — those are the roles already.' } only %}
+    {% endif %}
+    {% if err %}
+        {% include 'components/toast.twig' with { tone: 'err', message: err } only %}
+    {% endif %}
+
+    <div class="card u-pad">
+        <div class="u-row">
+            <div class="u-grow">
+                <div class="card__badges">
+                    {% for role in target.roles %}
+                        {% include 'components/badge.twig' with { label: role, tone: 'plain', icon: 'user' } only %}
+                    {% endfor %}
+                    {% include 'components/badge.twig' with { label: 'Trust ' ~ target.trustScore, tone: 'plain', icon: 'shield-check' } only %}
+                    {% if target.suspendedAt %}
+                        {% include 'components/badge.twig' with { label: 'Suspended ' ~ target.suspendedAt|date('j M Y'), tone: 'danger', icon: 'x' } only %}
+                    {% elseif target.phoneVerifiedAt %}
+                        {% include 'components/badge.twig' with { label: 'Phone verified', tone: 'verified', icon: 'circle-check' } only %}
+                    {% else %}
+                        {% include 'components/badge.twig' with { label: 'Phone unverified', tone: 'warn', icon: 'triangle-alert' } only %}
+                    {% endif %}
+                    {% if target.totpEnrolled %}
+                        {% include 'components/badge.twig' with { label: 'TOTP on', tone: 'plain', icon: 'key-round' } only %}
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        <div class="stat-cards u-mt-4">
+            <div class="stat-card"><small>Buildings</small><b>{{ summary.buildings }}</b></div>
+            {% for status, n in summary.listings %}
+                <div class="stat-card"><small>{{ status|replace({'_': ' '})|capitalize }}</small><b>{{ n }}</b></div>
+            {% endfor %}
+            <div class="stat-card"><small>Open flags</small><b>{{ summary.open_flags }}</b></div>
+            <div class="stat-card"><small>Open reports</small><b>{{ summary.open_reports }}</b></div>
+        </div>
+    </div>
+
+    {% if viewer and viewer.id != target.id %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">Actions</h2>
+            <div class="u-row u-gap">
+                {% if target.suspendedAt %}
+                    <form method="post" action="/admin/users/{{ target.publicId }}/unsuspend">
+                        {{ csrf_field() }}
+                        <input type="text" name="note" maxlength="255" placeholder="Note (optional)" aria-label="Note">
+                        <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Restore account</button>
+                    </form>
+                {% elseif not target.hasRole('admin') %}
+                    <form method="post" action="/admin/users/{{ target.publicId }}/suspend">
+                        {{ csrf_field() }}
+                        <input type="text" name="note" maxlength="255" placeholder="Reason — goes in the SMS too" aria-label="Suspension reason">
+                        <button class="btn btn--sm btn--danger" type="submit">{% include 'components/icon.twig' with { name: 'x' } only %} Suspend</button>
+                    </form>
+                {% else %}
+                    <p class="muted">Admin accounts cannot be suspended here.</p>
+                {% endif %}
+            </div>
+
+            <form method="post" action="/admin/users/{{ target.publicId }}/roles" class="u-mt-4">
+                {{ csrf_field() }}
+                <div class="field">
+                    <label>Roles</label>
+                    <div class="check-row">
+                        {% for r in lookups('roles') %}
+                            <label><input type="checkbox" name="roles[]" value="{{ r.code }}" {% if r.code in target.roles %}checked{% endif %}> {{ r.label }}</label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Save roles</button>
+            </form>
+        </section>
+    {% else %}
+        <p class="muted u-mt-4">This is your own account — another admin changes your roles or suspension.</p>
+    {% endif %}
+
+    {% if listings is not empty %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">Listings</h2>
+            <div class="u-stack">
+                {% for l in listings %}
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <a href="/l/{{ l.public_id }}">{{ l.category }} at {{ l.building }}</a>
+                            <span class="muted"> · <span class="mono">KSh {{ l.rent|number_format(0, '.', ',') }}/mo</span> · {{ l.created_at|date('j M') }}</span>
+                        </div>
+                        {% include 'components/badge.twig' with {
+                            label: l.status|replace({'_': ' '}),
+                            tone: l.status == 'active' ? 'verified' : (l.status in ['rejected', 'taken'] ? 'danger' : (l.status == 'pending_review' ? 'warn' : 'plain')),
+                            icon: l.status == 'active' ? 'circle-check' : 'flag'
+                        } only %}
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    <section class="card u-pad u-mt-4">
+        <h2 class="u-flush-head">Audit trail</h2>
+        {% if trail is empty %}
+            <p class="muted">Nothing audited for this account yet.</p>
+        {% else %}
+            <div class="u-stack">
+                {% for row in trail %}
+                    <div>
+                        <span class="muted">{{ row.created_at|date('j M Y H:i') }}</span>
+                        <b>{{ row.actor_name ?: 'system' }}</b> · {{ row.action }}
+                        {% if row.entity_type != 'user' or row.entity_id != target.id %}
+                            <span class="muted"> · {{ row.entity_type }}{% if row.entity_id %}:{{ row.entity_id }}{% endif %}</span>
+                        {% endif %}
+                        {% for key, change in row.changes %}
+                            <div class="muted">
+                                {{ key }}:
+                                {% if change is iterable %}{{ change.from is defined ? (change.from|default('—')|json_encode) : '—' }} → {{ change.to is defined ? (change.to|default('—')|json_encode) : '—' }}{% else %}{{ change|json_encode }}{% endif %}
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

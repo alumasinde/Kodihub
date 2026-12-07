@@ -45,6 +45,15 @@ final class UserRepository
         return is_array($row) ? $this->hydrate($row) : null;
     }
 
+    public function findByPublicId(string $publicId): ?User
+    {
+        $stmt = $this->db()->prepare('SELECT ' . self::COLUMNS . ' FROM users u WHERE u.public_id = :id AND u.deleted_at IS NULL');
+        $stmt->execute(['id' => $publicId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
     public function create(string $publicId, string $firstName, string $lastName, Phone $phone, ?string $email, DateTimeImmutable $now): User
     {
         $this->db()->prepare(
@@ -73,10 +82,33 @@ final class UserRepository
 
     public function setRoles(int $userId, string $role): void
     {
-        $this->transaction(function () use ($userId, $role): void {
+        $this->syncRoles($userId, [$role]);
+    }
+
+    /** Replace the user's roles with exactly this set. Admin role edits go through the service. */
+    /** @param list<string> $roles */
+    public function syncRoles(int $userId, array $roles): void
+    {
+        $this->transaction(function () use ($userId, $roles): void {
             $this->db()->prepare('DELETE FROM user_roles WHERE user_id = :user')->execute(['user' => $userId]);
-            $this->addRole($userId, $role);
+            foreach ($roles as $role) {
+                $this->addRole($userId, (string) $role);
+            }
         });
+    }
+
+    /** Live accounts carrying the admin role — the last-admin guard counts these. */
+    public function adminCount(): int
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT COUNT(DISTINCT u.id) FROM users u
+             JOIN user_roles ur ON ur.user_id = u.id
+             JOIN roles r ON r.id = ur.role_id
+             WHERE r.code = \'admin\' AND u.deleted_at IS NULL'
+        );
+        $stmt->execute();
+
+        return (int) $stmt->fetchColumn();
     }
 
     public function markPhoneVerified(int $userId, DateTimeImmutable $at): void

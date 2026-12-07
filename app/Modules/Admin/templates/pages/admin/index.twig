@@ -1,0 +1,49 @@
+{% extends 'base.twig' %}
+
+{% block title %}Back office · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Back office</h1>
+            <p class="muted">Accounts, moderation health and the audit trail.</p>
+        </div>
+    </div>
+
+    <div class="u-row u-gap">
+        <a class="btn" href="/admin/users">{% include 'components/icon.twig' with { name: 'user' } only %} Users</a>
+        <a class="btn" href="/admin/audit">{% include 'components/icon.twig' with { name: 'file-text' } only %} Audit log</a>
+        <a class="btn btn--ghost" href="/moderation">{% include 'components/icon.twig' with { name: 'shield-check' } only %} Review queue</a>
+    </div>
+
+    <div class="stat-cards u-mt-4">
+        <div class="stat-card"><small>Live listings</small><b>{{ counts.live }}</b></div>
+        <a class="stat-card" href="/moderation"><small>Pending review</small><b>{{ counts.pending_review }}</b></a>
+        <a class="stat-card" href="/moderation"><small>Open flags</small><b>{{ counts.open_flags }}</b></a>
+        <div class="stat-card"><small>Disputed</small><b>{{ counts.disputed }}</b></div>
+        <div class="stat-card"><small>Open reports</small><b>{{ counts.open_reports }}</b></div>
+        <a class="stat-card" href="/admin/users?status=suspended"><small>Suspended</small><b>{{ counts.suspended }}</b></a>
+        <a class="stat-card" href="/admin/users"><small>Signups · 7d</small><b>{{ counts.signups_7d }}</b></a>
+    </div>
+
+    <section class="card u-pad u-mt-4">
+        <div class="section-head">
+            <h2 class="u-flush-head">Latest audit entries</h2>
+            <a class="btn btn--ghost btn--sm" href="/admin/audit">All entries {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+        </div>
+        {% if recent is empty %}
+            <p class="muted">Nothing audited yet.</p>
+        {% else %}
+            <div class="u-stack">
+                {% for row in recent %}
+                    <div class="u-row">
+                        <span class="muted">{{ row.created_at|date('j M H:i') }}</span>
+                        <span class="u-grow"><b>{{ row.actor_name ?: 'system' }}</b> · {{ row.action }} · {{ row.entity_type }}{% if row.entity_id %}:{{ row.entity_id }}{% endif %}</span>
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

@@ -1,0 +1,81 @@
+{% extends 'base.twig' %}
+
+{% block title %}Audit log · {{ app.name }}{% endblock %}
+
+{% block body %}
+<main class="page">
+    <div class="section-head">
+        <div>
+            <h1 class="u-flush-head">Audit log</h1>
+            <p class="muted">Append-only — every status change, role change and staff action. {{ total }} entr{{ total == 1 ? 'y' : 'ies' }} match.</p>
+        </div>
+        <a class="btn btn--ghost" href="/admin">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Back office</a>
+    </div>
+
+    <form method="get" action="/admin/audit" class="card u-pad">
+        <div class="u-row u-gap">
+            <div class="field u-grow">
+                <label for="f-action">Action</label>
+                <input id="f-action" name="action" value="{{ filters.action|default('') }}" placeholder="e.g. suspended or listing.">
+            </div>
+            <div class="field">
+                <label for="f-etype">Entity</label>
+                <select id="f-etype" name="entity_type">
+                    <option value="">Any</option>
+                    {% for t in entity_types %}
+                        <option value="{{ t }}" {% if filters.entity_type|default('') == t %}selected{% endif %}>{{ t }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label for="f-eid">Entity id</label>
+                <input id="f-eid" name="entity_id" value="{{ filters.entity_id|default('') }}" placeholder="public id or number">
+            </div>
+            <div class="field">
+                <label for="f-actor">Actor</label>
+                <input id="f-actor" name="actor" value="{{ filters.actor|default('') }}" placeholder="name or user id">
+            </div>
+        </div>
+        <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'search' } only %} Filter</button>
+    </form>
+
+    {% if rows is empty %}
+        <div class="empty-state u-mt-4">
+            {% include 'components/icon.twig' with { name: 'file-text' } only %}
+            <p>No audit entries match.</p>
+        </div>
+    {% else %}
+        <div class="u-stack u-mt-4">
+            {% for row in rows %}
+                <article class="card u-pad">
+                    <div class="u-row">
+                        <div class="u-grow">
+                            <b>{{ row.actor_name ?: 'system' }}</b>
+                            <span class="mono">{{ row.action }}</span>
+                            <span class="muted"> · {{ row.entity_type }}{% if row.entity_id %}:{{ row.entity_id }}{% endif %}</span>
+                            <p class="card__meta">{{ row.created_at|date('j M Y H:i:s') }} UTC</p>
+                            {% for key, change in row.changes %}
+                                <p class="card__meta">
+                                    {{ key }}:
+                                    {% if change is iterable %}{{ change.from is defined ? (change.from|default('—')|json_encode) : '—' }} → {{ change.to is defined ? (change.to|default('—')|json_encode) : '—' }}{% else %}{{ change|json_encode }}{% endif %}
+                                </p>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+
+        {% if page > 1 or has_more %}
+            <nav class="u-row u-mt-4" aria-label="Pages">
+                {% if page > 1 %}
+                    <a class="btn btn--ghost btn--sm" href="/admin/audit?{{ filters|merge({page: page - 1})|url_encode }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
+                {% endif %}
+                {% if has_more %}
+                    <a class="btn btn--ghost btn--sm u-ml-auto" href="/admin/audit?{{ filters|merge({page: page + 1})|url_encode }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

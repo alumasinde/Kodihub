@@ -36,6 +36,8 @@ return [
         'dispute_check' => ['queue' => 'high', 'ttl' => 86400],
         'listing_rejected' => ['queue' => 'default', 'ttl' => 86400],
         'moderation_alert' => ['queue' => 'high', 'ttl' => 86400],
+        'account_suspended' => ['queue' => 'high', 'ttl' => 86400],
+        'account_restored' => ['queue' => 'default', 'ttl' => 86400],
         'help' => ['queue' => 'default', 'ttl' => 3600],
         'test' => ['queue' => 'default'],
     ],

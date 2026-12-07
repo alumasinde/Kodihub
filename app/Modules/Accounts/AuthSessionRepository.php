@@ -69,6 +69,15 @@ final class AuthSessionRepository
         $this->db()->prepare('DELETE FROM sessions WHERE id = :id')->execute(['id' => $sessionId]);
     }
 
+    /** Suspending signs the user out everywhere at once. */
+    public function deleteForUser(int $userId): int
+    {
+        $stmt = $this->db()->prepare('DELETE FROM sessions WHERE user_id = :user');
+        $stmt->execute(['user' => $userId]);
+
+        return $stmt->rowCount();
+    }
+
     /** "Sign out other devices": drop every session for the user except this one. */
     public function deleteAllExcept(int $userId, string $keepSessionId): int
     {

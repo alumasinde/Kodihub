@@ -65,6 +65,9 @@
             {% if viewer and viewer.hasPermission('listing.moderate') %}
                 <a class="nav-link" href="/moderation" {% if nav_active|default('') == 'moderation' %}aria-current="page"{% endif %}>Review</a>
             {% endif %}
+            {% if viewer and viewer.hasPermission('admin.access') %}
+                <a class="nav-link" href="/admin" {% if nav_active|default('') == 'admin' %}aria-current="page"{% endif %}>Admin</a>
+            {% endif %}
             <a class="nav-link" href="/about" {% if nav_active|default('') == 'about' %}aria-current="page"{% endif %}>About</a>
             <a class="nav-link" href="/contact" {% if nav_active|default('') == 'contact' %}aria-current="page"{% endif %}>Contact</a>
             {% endblock %}
