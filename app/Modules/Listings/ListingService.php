@@ -26,6 +26,12 @@ use App\Shared\Support\PublicId;
  */
 final class ListingService
 {
+    /** Posts per rolling 24 hours (design §8): probation, then trusted. Staff are not capped. */
+    public const PROBATION_DAILY_LIMIT = 5;
+    public const TRUSTED_DAILY_LIMIT = 50;
+    /** Approved listings that end probation (design §8). */
+    public const TRUSTED_SCORE = 3;
+
     public function __construct(
         private readonly ListingRepository $listings,
         private readonly UploadRepository $uploads,
@@ -44,9 +50,12 @@ final class ListingService
         // Staff posts go live at once; a caretaker earns auto-live at 3 approved
         // listings (design §8 probation). Everyone else waits for review.
         $fieldVerified = $actor->hasPermission('listing.verify');
-        $status = $fieldVerified || $actor->trustScore >= 3 ? 'active' : 'pending_review';
+        $status = $fieldVerified || $actor->trustScore >= self::TRUSTED_SCORE ? 'active' : 'pending_review';
 
         return $this->listings->transaction(function () use ($building, $data, $actor, $now, $fieldVerified, $status, $auditActor): Listing {
+            if (!$fieldVerified) {
+                $this->assertUnderDailyCap($actor, $status === 'pending_review', $now);
+            }
             $categoryId = $this->lookups->id(LookupTable::PROPERTY_CATEGORIES, $data->categoryCode);
             $listing = $this->listings->create(
                 $this->publicIds->generate(), $building->id, $categoryId, $status, $data, $actor->id, $now, $fieldVerified,
@@ -81,6 +90,30 @@ final class ListingService
             );
             $this->uploads->markAttached($upload->id, $now);
         }
+    }
+
+    /**
+     * The database is the source of truth for the cap (the route limiter is a cheap
+     * first line that a cache flush resets). The poster row is locked first, so
+     * parallel submits queue up and each one sees the others' inserts.
+     */
+    private function assertUnderDailyCap(User $actor, bool $onProbation, \DateTimeImmutable $now): void
+    {
+        $limit = $onProbation ? self::PROBATION_DAILY_LIMIT : self::TRUSTED_DAILY_LIMIT;
+        $this->listings->lockPoster($actor->id);
+        $posted = $this->listings->postedSince($actor->id, $now->modify('-1 day'));
+        if ($posted['count'] < $limit) {
+            return;
+        }
+
+        // Retry once the oldest post in the window is 24 hours old.
+        $retryAfter = $posted['oldest'] !== null
+            ? $posted['oldest']->modify('+1 day')->getTimestamp() - $now->getTimestamp()
+            : 3600;
+
+        throw HttpException::tooMany($retryAfter, $onProbation
+            ? 'New accounts can post ' . self::PROBATION_DAILY_LIMIT . ' listings a day while the first ones are reviewed. Try again tomorrow.'
+            : 'You have reached ' . self::TRUSTED_DAILY_LIMIT . ' listings today. Try again tomorrow.');
     }
 
     /** Own the building, or staff with building.manage. */

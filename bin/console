@@ -54,7 +54,7 @@ $commands = [
     'areas:check'      => 'Check database/data/areas.json (slugs, aliases, names)',
     'areas:geocode'    => 'Fill area centres from OpenStreetMap (Nominatim, 1 req/s) [--retry: misses again] [--refresh: all] [--only=slug]',
     'areas:seed'       => 'Write database/seeds/020_areas.sql from the area catalog (then run seed)',
-    'demo:seed'        => 'Dev only: demo caretakers, buildings and listings with photos [--count=140] [--reset] [--no-photos]',
+    'demo:seed'        => 'Dev only: demo caretakers, buildings and listings with photos (var/tmp-photos, else drawn) [--count=140] [--reset] [--no-photos] [--placeholders]',
 ];
 
 /** @var string $command */
@@ -701,10 +701,19 @@ function cmd_demo_seed(Kernel $kernel, array $args): int
     $publicIds = $c->get('public_id');
     assert($areas instanceof App\Modules\Seo\AreaRepository && $spatial instanceof App\Shared\Support\Geo\SpatialSql && $publicIds instanceof App\Shared\Support\PublicId);
 
+    // Real photos from var/tmp-photos (gitignored) when present, unless --placeholders.
+    $pool = [];
+    if (!in_array('--placeholders', $args, true)) {
+        $pool = glob($kernel->basePath() . '/var/tmp-photos/*.{webp,jpg,jpeg,png}', GLOB_BRACE) ?: [];
+        sort($pool);
+    }
+
     $seeder = new App\Shared\Demo\DemoSeeder(
         $db, $spatial, $publicIds, $lookups, $areas, $storage,
         $lookups->id(LookupTable::STORAGE_DRIVERS, $storage->driver()),
+        $pool,
     );
+    echo $pool !== [] ? 'Using ' . count($pool) . " photos from var/tmp-photos.\n" : "Drawing placeholder photos.\n";
 
     if (in_array('--reset', $args, true)) {
         $gone = $seeder->reset();

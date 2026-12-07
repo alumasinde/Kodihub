@@ -6,13 +6,14 @@ const PHOTO_KEY = /^photos\/[A-Za-z0-9_-]+\.webp$/;
 const LOCAL_URL = /^\/(?!\/)[A-Za-z0-9/_\-.?=&%]*$/;
 const money = new Intl.NumberFormat('en-KE', { maximumFractionDigits: 0 });
 
-/** Reads <script type="application/json" id="…">; [] when missing or malformed. */
+/**
+ * Reads pins from the hidden element's data-pins attribute; [] when missing or malformed.
+ * Never a <script> block: htmx (allowScriptTags off) strips scripts from every swap,
+ * boosted page loads included, which left maps without pins after a link click.
+ */
 export function readPins(id = 'pins-data') {
     try {
-        // Page loads carry pins in a JSON <script>; htmx fragments in a data-pins attribute
-        // (htmx drops <script> from swapped content while allowScriptTags is off).
-        const el = document.getElementById(id);
-        const data = JSON.parse((el?.dataset.pins ?? el?.textContent) || '[]');
+        const data = JSON.parse(document.getElementById(id)?.dataset.pins || '[]');
         return Array.isArray(data) ? data.filter(validPin) : [];
     } catch {
         return [];

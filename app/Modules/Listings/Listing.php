@@ -18,6 +18,9 @@ final class Listing
     /** Days a confirmation lasts before the listing drops off the map. */
     public const LIVE_DAYS = 7;
 
+    /** Not yet approved: invisible to the public (404), previewable by the owner and moderators. */
+    public const UNREVIEWED_STATUSES = ['draft', 'pending_review'];
+
     /** @param list<string> $photoKeys Storage keys, newest first. */
     public function __construct(
         public readonly int $id,
@@ -63,6 +66,12 @@ final class Listing
         return $this->statusCode === 'active'
             && $this->lastVerifiedAt !== null
             && $this->lastVerifiedAt > $now->modify('-' . self::LIVE_DAYS . ' days');
+    }
+
+    /** Waiting for moderation, so nobody but the owner and moderators may see it. */
+    public function isUnderReview(): bool
+    {
+        return in_array($this->statusCode, self::UNREVIEWED_STATUSES, true);
     }
 
     /** No agent in the middle (filter chip "Direct deals"). */

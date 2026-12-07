@@ -89,5 +89,6 @@
     {% endif %}
 </main>
 
-<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
+{# Pins sit in an attribute, not a <script>: htmx removes scripts from boosted page swaps. #}
+<div id="pins-data" hidden data-pins="{{ pins_json }}"></div>
 {% endblock %}

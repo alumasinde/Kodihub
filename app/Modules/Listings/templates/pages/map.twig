@@ -12,6 +12,7 @@
 {% endblock %}
 
 {% block body %}
+<main class="page-main">
 <div class="map-layout">
     <div id="map" class="map-layout__map" data-center="{{ map_center }}" data-tile="{{ tile_url }}"></div>
     {# Both buttons stay hidden until map.js adopts them into Leaflet's control
@@ -59,5 +60,10 @@
     </div>
 </div>
 
-<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
+{# Pins sit in an attribute, not a <script>: htmx removes scripts from boosted page swaps. #}
+<div id="pins-data" hidden data-pins="{{ pins_json }}"></div>
+</main>
 {% endblock %}
+
+{# Full-screen app view: the map and its list fill the window, so no footer here. #}
+{% block footer %}{% endblock %}

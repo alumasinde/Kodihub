@@ -6,11 +6,10 @@ namespace App\Tests\Unit;
 
 use App\Modules\Listings\ListingFilter;
 use App\Shared\Support\Geo\BoundingBox;
-use App\Shared\View\JsonScript;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** The map's query edge: viewport caps, kind words from URLs, and JSON that is safe inside HTML. */
+/** The map's query edge: viewport caps and kind words from URLs. */
 final class MapQueryTest extends TestCase
 {
     public function testSmallBoxIsUnchanged(): void
@@ -59,24 +58,5 @@ final class MapQueryTest extends TestCase
     public function testKindWordsMapToCodes(mixed $input, ?string $expected): void
     {
         self::assertSame($expected, ListingFilter::fromQuery(['kind' => $input])->kind);
-    }
-
-    public function testJsonScriptCannotCloseTheScriptTag(): void
-    {
-        $out = JsonScript::encode([['title' => '</script><script>alert(1)</script>', 'q' => "it's \"x\" & y"]]);
-
-        self::assertStringNotContainsString('</script', $out);
-        self::assertStringNotContainsString('<', $out);
-        self::assertStringNotContainsString('&', $out);
-        self::assertSame([['title' => '</script><script>alert(1)</script>', 'q' => "it's \"x\" & y"]], json_decode($out, true));
-    }
-
-    public function testJsonScriptReencodesStringsAndRejectsBrokenJson(): void
-    {
-        $html = JsonScript::encode('[{"a":"<b>"}]');
-        self::assertStringNotContainsString('<', $html);
-        self::assertSame([['a' => '<b>']], json_decode($html, true));
-        self::assertSame('null', JsonScript::encode('{not json'));
-        self::assertSame('"Nairobi — Kiambu"', JsonScript::encode('"Nairobi — Kiambu"'));
     }
 }

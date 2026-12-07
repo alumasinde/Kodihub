@@ -101,9 +101,22 @@ final class DemoSeeder
         private readonly AreaRepository $areas,
         private readonly Storage $storage,
         private readonly int $storageDriverId,
+        /** @var list<string> Optional real photos (var/tmp-photos); empty → drawn placeholders. */
+        private readonly array $photoPool = [],
     ) {
         $this->rng = new Randomizer(new Mt19937(20261206));
     }
+
+    /**
+     * Re-encoded pool photos, keyed by source path: decoded once, reused across listings.
+     *
+     * @var array<string, array{main: string, thumb: string, width: int, height: int}>
+     */
+    private array $poolCache = [];
+
+    private const PHOTO_WIDTH = 960;
+    private const THUMB_WIDTH = 320;
+    private const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
 
     /**
      * @return array{users: int, buildings: int, listings: int, photos: int, areas: int}
@@ -152,7 +165,7 @@ final class DemoSeeder
                     if ($withPhotos) {
                         $count = $this->rng->getInt(1, 3);
                         for ($p = 0; $p < $count; $p++) {
-                            $writtenKeys[] = $this->createPhoto($listingId, $category, $area->name, $p, $now);
+                            array_push($writtenKeys, ...$this->createPhoto($listingId, $category, $area->name, $p, $now));
                             $stats['photos']++;
                         }
                     }
@@ -215,6 +228,7 @@ final class DemoSeeder
         // Files go after the rows commit, so a failed reset never leaves rows pointing at nothing.
         foreach ($keys as $key) {
             $this->safeDelete((string) $key);
+            $this->safeDelete(self::thumbKey((string) $key));
         }
 
         return ['users' => count($users), 'buildings' => count($buildings), 'listings' => count($listings), 'photos' => count($keys)];
@@ -392,8 +406,107 @@ final class DemoSeeder
         );
     }
 
-    /** Draws a simple placeholder photo (sky, building, windows, caption) and stores it as WebP. */
-    private function createPhoto(int $listingId, string $category, string $area, int $sortOrder, DateTimeImmutable $now): string
+    /**
+     * Stores one photo plus its gallery thumbnail (photos/{id}.webp, photos/{id}_thumb.webp,
+     * the keys FileController serves) and its listing_photos row. A real pool photo when
+     * there is one, otherwise a drawn placeholder.
+     *
+     * @return list<string> the storage keys written
+     */
+    private function createPhoto(int $listingId, string $category, string $area, int $sortOrder, DateTimeImmutable $now): array
+    {
+        $photo = $this->photoPool !== []
+            ? $this->poolPhoto($this->photoPool[$this->rng->getInt(0, count($this->photoPool) - 1)])
+            : $this->encode($this->placeholder($category, $area));
+
+        $key = 'photos/' . $this->publicIds->generate() . '.webp';
+        $this->storage->put($key, $photo['main'], 'image/webp');
+        $this->storage->put(self::thumbKey($key), $photo['thumb'], 'image/webp');
+
+        $this->db->prepare(
+            'INSERT INTO listing_photos (listing_id, storage_driver_id, storage_key, mime, bytes, width, height, sort_order, created_at)
+             VALUES (:listing, :driver, :key, :mime, :bytes, :width, :height, :sort, :now)'
+        )->execute([
+            'listing' => $listingId,
+            'driver' => $this->storageDriverId,
+            'key' => $key,
+            'mime' => 'image/webp',
+            'bytes' => strlen($photo['main']),
+            'width' => $photo['width'],
+            'height' => $photo['height'],
+            'sort' => $sortOrder,
+            'now' => Time::toDb($now),
+        ]);
+
+        return [$key, self::thumbKey($key)];
+    }
+
+    /**
+     * A pool file re-encoded through GD (drops EXIF and anything else riding in the file),
+     * cached so each source is decoded once.
+     *
+     * @return array{main: string, thumb: string, width: int, height: int}
+     */
+    private function poolPhoto(string $path): array
+    {
+        if (isset($this->poolCache[$path])) {
+            return $this->poolCache[$path];
+        }
+        $size = @filesize($path);
+        $info = @getimagesize($path);
+        if ($size === false || $size > self::MAX_SOURCE_BYTES || $info === false
+            || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) {
+            throw new RuntimeException('Not a usable photo (JPEG, PNG or WebP under 15 MB): ' . basename($path));
+        }
+        $img = @imagecreatefromstring((string) file_get_contents($path));
+        if ($img === false) {
+            throw new RuntimeException('Could not decode ' . basename($path));
+        }
+
+        return $this->poolCache[$path] = $this->encode($img);
+    }
+
+    /**
+     * Main image (at most PHOTO_WIDTH wide) and thumbnail, both WebP.
+     *
+     * @return array{main: string, thumb: string, width: int, height: int}
+     */
+    private function encode(\GdImage $img): array
+    {
+        if (imagesx($img) > self::PHOTO_WIDTH) {
+            $scaled = imagescale($img, self::PHOTO_WIDTH);
+            imagedestroy($img);
+            if ($scaled === false) {
+                throw new RuntimeException('GD could not scale a photo.');
+            }
+            $img = $scaled;
+        }
+        $thumb = imagescale($img, self::THUMB_WIDTH);
+        if ($thumb === false) {
+            throw new RuntimeException('GD could not make a thumbnail.');
+        }
+        $out = ['main' => self::webp($img, 80), 'thumb' => self::webp($thumb, 75), 'width' => imagesx($img), 'height' => imagesy($img)];
+        imagedestroy($img);
+        imagedestroy($thumb);
+
+        return $out;
+    }
+
+    private static function webp(\GdImage $img, int $quality): string
+    {
+        ob_start();
+        imagewebp($img, null, $quality);
+
+        return (string) ob_get_clean();
+    }
+
+    private static function thumbKey(string $key): string
+    {
+        return (string) preg_replace('/\.webp$/', '_thumb.webp', $key);
+    }
+
+    /** Draws a simple placeholder photo: sky, building, windows and a "Demo photo" caption. */
+    private function placeholder(string $category, string $area): \GdImage
     {
         $w = 960;
         $h = 640;
@@ -439,30 +552,7 @@ final class DemoSeeder
         $caption = strtoupper('Demo photo  ' . $this->lookups->label(LookupTable::PROPERTY_CATEGORIES, $category) . '  ' . $area);
         imagestring($img, 5, 18, $h - 30, substr($caption, 0, 100), $white);
 
-        ob_start();
-        imagewebp($img, null, 72);
-        $bytes = (string) ob_get_clean();
-        imagedestroy($img);
-
-        $key = 'photos/' . $this->publicIds->generate() . '.webp';
-        $this->storage->put($key, $bytes, 'image/webp');
-
-        $this->db->prepare(
-            'INSERT INTO listing_photos (listing_id, storage_driver_id, storage_key, mime, bytes, width, height, sort_order, created_at)
-             VALUES (:listing, :driver, :key, :mime, :bytes, :width, :height, :sort, :now)'
-        )->execute([
-            'listing' => $listingId,
-            'driver' => $this->storageDriverId,
-            'key' => $key,
-            'mime' => 'image/webp',
-            'bytes' => strlen($bytes),
-            'width' => $w,
-            'height' => $h,
-            'sort' => $sortOrder,
-            'now' => Time::toDb($now),
-        ]);
-
-        return $key;
+        return $img;
     }
 
     /** A random point within $radiusM of $centre (uniform over the disc). */

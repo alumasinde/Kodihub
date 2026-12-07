@@ -90,9 +90,7 @@ use App\Shared\Support\Clock;
 use App\Shared\Support\Geo\SpatialSql;
 use App\Shared\Support\PublicId;
 use App\Shared\Support\SystemClock;
-use App\Shared\View\JsonScript;
 use Twig\Environment;
-use Twig\TwigFilter;
 use Twig\TwigFunction;
 
 // Explicit factories; every dependency of the app is visible in this one file.
@@ -162,8 +160,6 @@ return [
             return $user !== null && !$user->isSuspended() ? $user : null;
         }));
 
-        // <script type="application/json">{{ data|json_script }}</script>: safe, parseable JSON.
-        $twig->addFilter(new TwigFilter('json_script', [JsonScript::class, 'encode'], ['is_safe' => ['html']]));
 
         $twig->addFunction(new TwigFunction('csp_nonce', static function () use ($c): string {
             $request = $c->has('request') ? $c->get('request') : null;
@@ -742,6 +738,14 @@ return [
         assert($clock instanceof Clock);
 
         return new AuthMiddleware($c->get('accounts.users'), $c->get('accounts.sessions'), $c->get('auth'), $clock);
+    },
+
+    // Same resolution, but anonymous requests pass through (listing previews for owners).
+    'middleware.auth_optional' => static function (Container $c): AuthMiddleware {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new AuthMiddleware($c->get('accounts.users'), $c->get('accounts.sessions'), $c->get('auth'), $clock, required: false);
     },
 
     'middleware.perm' => static fn (): PermissionMiddleware => new PermissionMiddleware(),

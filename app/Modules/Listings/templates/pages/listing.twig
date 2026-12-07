@@ -35,6 +35,8 @@
                     {% if listing.isDirect %}
                         {% include 'components/badge.twig' with { label: 'Direct deal', tone: 'ok', icon: 'handshake' } only %}
                     {% endif %}
+                {% elseif preview|default(false) %}
+                    {% include 'components/badge.twig' with { label: 'Waiting for review · only you can see this', tone: 'warn', icon: 'clock' } only %}
                 {% else %}
                     {% include 'components/badge.twig' with { label: 'No longer listed', tone: 'warn', icon: 'clock' } only %}
                 {% endif %}
@@ -170,12 +172,16 @@
                         {% include 'components/icon.twig' with { name: 'shield' } only %}
                         Tap Call or WhatsApp to see the caretaker's number.
                     </p>
+                {% elseif preview|default(false) %}
+                    <p class="contact-card__note muted">Renters will see Call and WhatsApp here once a moderator approves this listing.</p>
                 {% else %}
                     <p class="contact-card__note muted">This vacancy is no longer listed.</p>
                 {% endif %}
+                {% if not preview|default(false) %}
                 <button class="btn btn--ghost contact-card__report" type="button" data-modal-open="#report-dialog">
                     {% include 'components/icon.twig' with { name: 'flag' } only %} Report this listing
                 </button>
+                {% endif %}
             </div>
         </aside>
     </div>

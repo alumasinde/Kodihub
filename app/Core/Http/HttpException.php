@@ -43,9 +43,9 @@ final class HttpException extends RuntimeException
         return new self(410, $message);
     }
 
-    public static function tooMany(int $retryAfter = 60): self
+    public static function tooMany(int $retryAfter = 60, string $message = 'Too many requests.'): self
     {
-        return new self(429, 'Too many requests.', ['Retry-After' => (string) $retryAfter]);
+        return new self(429, $message, ['Retry-After' => (string) max(1, $retryAfter)]);
     }
 
     public function status(): int

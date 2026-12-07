@@ -8,6 +8,7 @@ use App\Core\Http\HttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
 use App\Core\Security\Hasher;
+use App\Modules\Accounts\User;
 use App\Modules\Buildings\Building;
 use App\Modules\Buildings\BuildingRepository;
 use App\Modules\Listings\Listing;
@@ -33,7 +34,7 @@ use Twig\Environment;
  *   GET /                       content home with live listings + compact map
  *   GET /map                    full-screen map (list left, map right; sheet on mobile)
  *   GET /l/{id}[/{slug}]        listing page; wrong slug 301s to the canonical path
- *   GET /api/listings?…         htmx: cards fragment + pins in HX-Trigger; else JSON
+ *   GET /api/listings?…         htmx: cards fragment + pins in #pins-update[data-pins]; else JSON
  *   POST /l/{id}/reveal         caretaker phone as a fragment, rate-limited + logged
  *   POST /l/{id}/report         problem report (dispute threshold lands in M14)
  */
@@ -137,6 +138,15 @@ final class ListingsController
     public function show(Request $request, array $vars): Response
     {
         $listing = $this->listing($vars);
+        $building = $this->buildings->findById($listing->buildingId);
+
+        // Unreviewed posts do not exist for the public: 404 before the slug redirect,
+        // so a 301 cannot leak that the id is real. Owners and moderators get a preview.
+        $preview = $listing->isUnderReview();
+        if ($preview && !$this->canPreview($request->attribute('user'), $listing, $building)) {
+            throw HttpException::notFound();
+        }
+
         $canonical = ListingService::canonicalPath($listing);
 
         // Wrong or missing slug → canonical path (design §15); /l/{id} alone also redirects.
@@ -150,8 +160,9 @@ final class ListingsController
 
         // §15: moderated/withdrawn listings 410 at once; taken or expired ones get a
         // grace window with "No longer available" + noindex before they too 410.
+        // A preview is exempt from that window: it waits on moderation, not on renewals.
         if (in_array($listing->statusCode, ['archived', 'rejected'], true)
-            || ($listing->lastVerifiedAt !== null && $listing->lastVerifiedAt < $grace)) {
+            || (!$preview && $listing->lastVerifiedAt !== null && $listing->lastVerifiedAt < $grace)) {
             throw HttpException::gone('This listing has been removed.');
         }
 
@@ -165,7 +176,7 @@ final class ListingsController
             'Verified ' . $listing->categoryLabel . ' in ' . $listing->areaName . ': KSh '
                 . number_format($listing->rent) . '/month, move-in KSh ' . number_format($listing->moveInCost()) . '.',
             $canonical,
-            $live ? 'index, follow' : 'noindex',
+            $live ? 'index, follow' : ($preview ? 'noindex, nofollow' : 'noindex'),
             $listing->firstPhoto() !== null ? '/files/' . $listing->firstPhoto() : null,
             $crumbs,
             [
@@ -174,9 +185,7 @@ final class ListingsController
             ],
         );
 
-        $building = $this->buildings->findById($listing->buildingId);
-
-        return Response::html($this->view->render('pages/listing.twig', [
+        $response = Response::html($this->view->render('pages/listing.twig', [
             'nav_active' => 'properties',
             'seo' => $seo,
             'listing' => $listing,
@@ -186,8 +195,24 @@ final class ListingsController
             'distances' => $this->buildingDistances($listing),
             'report_reasons' => $this->lookups->rows(LookupTable::REPORT_REASONS),
             'canonical' => $canonical,
+            'preview' => $preview,
             'now' => $now,
         ]));
+
+        // A preview is per-user: never let a shared cache hand it to someone else.
+        return $preview ? $response->withHeader('Cache-Control', 'private, no-store') : $response;
+    }
+
+    /** The poster, the building's caretaker, or a moderator (listing.verify). */
+    private function canPreview(mixed $user, Listing $listing, ?Building $building): bool
+    {
+        if (!$user instanceof User) {
+            return false;
+        }
+
+        return $user->id === $listing->postedBy
+            || ($building !== null && $user->id === $building->caretakerUserId)
+            || $user->hasPermission('listing.verify');
     }
 
     /**
@@ -324,6 +349,9 @@ final class ListingsController
     public function report(Request $request, array $vars): Response
     {
         $listing = $this->listing($vars);
+        if ($listing->isUnderReview()) {
+            throw HttpException::notFound(); // the public never saw it, so it cannot be reported
+        }
         $reason = trim((string) ($request->input('reason') ?? ''));
         if ($this->lookups->find(LookupTable::REPORT_REASONS, $reason) === null) {
             throw HttpException::badRequest('Pick a reason.');
@@ -360,7 +388,7 @@ final class ListingsController
         return $this->buildings->placeDistances($listing->buildingId);
     }
 
-    /** Pins as hex-safe JSON for an inline <script type="application/json"> block. */
+    /** Pins JSON for the hidden #pins-data[data-pins] element (Twig escapes it into the attribute). */
     /** @param list<Listing> $listings */
     private static function pinsJson(array $listings): string
     {
@@ -371,7 +399,7 @@ final class ListingsController
     }
 
     /** Popular searches (design §15): indexable landing pages, most stock first. */
-    /** @return list<array{label: string, url: string, count: int}> */
+    /** @return list<array{label: string, url: string, count: int, icon: string, area: string}> */
     private function popularSearches(): array
     {
         $out = [];
@@ -379,21 +407,30 @@ final class ListingsController
             $area = $this->areas->findById($page->areaId);
             $type = $this->typeFor($page->typeKey);
             if ($area !== null && $type !== null) {
-                $out[] = ['label' => $type->heading($area), 'url' => $type->path($area), 'count' => $page->liveCount];
+                $out[] = [
+                    'label' => $type->heading($area),
+                    'url' => $type->path($area),
+                    'count' => $page->liveCount,
+                    'icon' => $type->kind === 'shop' ? 'building-2' : 'home',
+                    'area' => $area->name,
+                ];
             }
         }
 
         return $out;
     }
 
-    /** Browse-by-area links: towns (hubs) with their county. */
-    /** @return list<array{name: string, slug: string, county: string}> */
+    /**
+     * Browse-by-area links: towns (hubs) grouped under their county, in directory order.
+     *
+     * @return array<string, list<array{name: string, slug: string}>>
+     */
     private function browseAreas(): array
     {
         $out = [];
         foreach ($this->areas->selectable() as $area) {
             if ($area->level === 'town') {
-                $out[] = ['name' => $area->name, 'slug' => $area->slug, 'county' => $area->parentName ?? ''];
+                $out[$area->parentName ?? 'Other'][] = ['name' => $area->name, 'slug' => $area->slug];
             }
         }
 

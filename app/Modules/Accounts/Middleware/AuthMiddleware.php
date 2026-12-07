@@ -20,6 +20,10 @@ use App\Shared\Support\Time;
  * Route middleware 'auth': resolves the signed-in user, checks the session row
  * (idle timeout + not suspended), touches last_seen_at, and attaches 'user' and
  * 'user_id' request attributes. Anonymous GETs redirect to /login; writes get 401.
+ *
+ * Registered a second time as 'auth_optional' ($required = false): public pages that
+ * show more to a signed-in owner (a listing preview) get the user when there is one,
+ * and anonymous visitors pass through untouched.
  */
 final class AuthMiddleware implements Middleware
 {
@@ -28,6 +32,7 @@ final class AuthMiddleware implements Middleware
         private readonly AuthSessionRepository $sessions,
         private readonly AuthService $auth,
         private readonly Clock $clock,
+        private readonly bool $required = true,
     ) {
     }
 
@@ -36,6 +41,9 @@ final class AuthMiddleware implements Middleware
         $session = $request->attribute('session');
         $user = $session instanceof Session ? $this->resolve($session) : null;
 
+        if ($user === null && !$this->required) {
+            return $next($request);
+        }
         if ($user === null) {
             if (strtoupper($request->method) === 'GET' && !$request->isHtmx()) {
                 $target = $request->path;

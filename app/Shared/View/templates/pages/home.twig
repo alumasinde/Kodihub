@@ -10,6 +10,7 @@
 {% endblock %}
 
 {% block body %}
+<main class="page-main">
 <section class="hero">
     <img class="hero__img" src="/assets/img/hero.webp" alt="Nairobi skyline" fetchpriority="high">
     <div class="hero__inner">
@@ -87,30 +88,50 @@
 </div>
 
 {% if popular|length %}
-<section class="u-mt-4" aria-label="Popular searches">
-    <div class="section-head">
-        <h2>{% include 'components/icon.twig' with { name: 'search' } only %} Popular Searches</h2>
+<section class="home-block" aria-labelledby="popular-title">
+    <div class="home-block__head">
+        <h2 id="popular-title">{% include 'components/icon.twig' with { name: 'search' } only %} Popular searches</h2>
+        <p class="muted">Where renters are looking right now, with live vacancy counts.</p>
     </div>
-    <div class="chips">
+    <ul class="search-grid" role="list">
         {% for p in popular %}
-            <a class="chip" href="{{ p.url }}">{{ p.label }} <span class="chip__count">{{ p.count }}</span></a>
+            <li>
+                <a class="search-tile" href="{{ p.url }}">
+                    <span class="search-tile__icon">{% include 'components/icon.twig' with { name: p.icon } only %}</span>
+                    <span class="search-tile__text">
+                        <span class="search-tile__label">{{ p.label }}</span>
+                        <span class="search-tile__meta">{{ p.count }} live vacanc{{ p.count == 1 ? 'y' : 'ies' }}</span>
+                    </span>
+                    <span class="search-tile__go" aria-hidden="true">{% include 'components/icon.twig' with { name: 'arrow-right' } only %}</span>
+                </a>
+            </li>
         {% endfor %}
-    </div>
+    </ul>
 </section>
 {% endif %}
 
 {% if browse_areas|length %}
-<section class="u-mt-4" aria-label="Browse by area">
-    <div class="section-head">
-        <h2>{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse by Area</h2>
+<section class="home-block" aria-labelledby="areas-title">
+    <div class="home-block__head">
+        <h2 id="areas-title">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse by area</h2>
+        <p class="muted">Area guides for every town we cover, with what is vacant there today.</p>
     </div>
-    <div class="chips">
-        {% for a in browse_areas %}
-            <a class="chip" href="/areas/{{ a.slug }}">{{ a.name }}{% if a.county %}<span class="chip__count">{{ a.county }}</span>{% endif %}</a>
+    <div class="area-groups">
+        {% for county, towns in browse_areas %}
+            <div class="area-group">
+                <h3 class="area-group__title">{{ county }} <span class="area-group__count">{{ towns|length }} areas</span></h3>
+                <ul class="area-pills" role="list">
+                    {% for a in towns %}
+                        <li><a class="area-pill" href="/areas/{{ a.slug }}">{{ a.name }}</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
         {% endfor %}
     </div>
 </section>
 {% endif %}
 
-<script type="application/json" id="pins-data">{{ pins_json|json_script }}</script>
+{# Pins sit in an attribute, not a <script>: htmx removes scripts from boosted page swaps. #}
+<div id="pins-data" hidden data-pins="{{ pins_json }}"></div>
+</main>
 {% endblock %}

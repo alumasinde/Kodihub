@@ -60,7 +60,7 @@ return [
             ['limit' => 5, 'window' => 86400, 'scope' => 'visitor'],
         ],
         'listing.new' => [
-            ['limit' => 50, 'window' => 86400, 'scope' => 'user'], // 5/day on probation, enforced in the service
+            ['limit' => 50, 'window' => 86400, 'scope' => 'user'], // 5/day on probation: ListingService::PROBATION_DAILY_LIMIT, checked in the DB
         ],
         'upload' => [
             ['limit' => 30, 'window' => 3600, 'scope' => 'user'],

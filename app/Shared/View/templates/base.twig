@@ -34,6 +34,7 @@
 </head>
 <body hx-boost="true">
     {% set viewer = viewer() %}
+    <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
         <a class="brand" href="/">
             <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
@@ -77,14 +78,92 @@
         </div>
     </header>
 
-    {% block body %}{% endblock %}
+    {# Grows to fill the window, so the footer sits at the bottom even on short pages.
+       Each page supplies its own <main> landmark inside. #}
+    <div id="main" class="site-main" tabindex="-1">
+        {% block body %}{% endblock %}
+    </div>
 
     {% block footer %}
-    <div class="footer-strip">
-        <span>{% include 'components/icon.twig' with { name: 'circle-check' } only %} Only recently confirmed vacancies appear on {{ app.name }}.</span>
-        <span>{% include 'components/icon.twig' with { name: 'shield' } only %} Trusted by thousands of Kenyans</span>
-        <span><span class="stars" aria-hidden="true">★★★★★</span> 4.8/5 (2,500+ reviews)</span>
-    </div>
+    <footer class="site-footer">
+        {# Only claims the product can back: no ratings or user counts until they are real. #}
+        <ul class="site-footer__trust" role="list">
+            <li>{% include 'components/icon.twig' with { name: 'circle-check' } only %} Every vacancy confirmed by its caretaker in the last 7 days</li>
+            <li>{% include 'components/icon.twig' with { name: 'banknote' } only %} Full move-in cost shown before you call</li>
+            <li>{% include 'components/icon.twig' with { name: 'flag' } only %} Something wrong? Report a listing in one tap</li>
+        </ul>
+
+        <div class="site-footer__main">
+            <div class="site-footer__brand">
+                <a class="brand brand--footer" href="/">
+                    <span class="brand__mark">{% include 'components/icon.twig' with { name: 'map-pin' } only %}</span>
+                    <span class="brand__name">Kodi<b>Hub</b></span>
+                </a>
+                <p>{{ app.tagline }} Houses, bedsitters and business premises across Nairobi and Kiambu.</p>
+                {% if app.whatsapp or app.email %}
+                    <div class="site-footer__contact">
+                        {% if app.whatsapp %}
+                            <a class="btn btn--sm btn--wa" href="https://wa.me/{{ app.whatsapp }}" rel="noopener">{% include 'components/icon.twig' with { name: 'whatsapp' } only %} WhatsApp us</a>
+                        {% endif %}
+                        {% if app.email %}
+                            <a class="site-footer__mail" href="mailto:{{ app.email }}">{% include 'components/icon.twig' with { name: 'mail' } only %} {{ app.email }}</a>
+                        {% endif %}
+                    </div>
+                {% endif %}
+            </div>
+
+            <nav class="site-footer__col" aria-labelledby="ft-find">
+                <h2 id="ft-find">Find a place</h2>
+                <ul role="list">
+                    <li><a href="/map">Live map</a></li>
+                    <li><a href="/map?kind=houses">Houses</a></li>
+                    <li><a href="/map?category=bedsitter">Bedsitters</a></li>
+                    <li><a href="/map?category=1br">1 bedroom</a></li>
+                    <li><a href="/map?category=2br">2 bedrooms</a></li>
+                    <li><a href="/map?kind=shop">Business premises</a></li>
+                </ul>
+            </nav>
+
+            <nav class="site-footer__col" aria-labelledby="ft-areas">
+                <h2 id="ft-areas">Popular areas</h2>
+                <ul role="list">
+                    {% for a in [
+                        { slug: 'ruaka', name: 'Ruaka' }, { slug: 'westlands', name: 'Westlands' },
+                        { slug: 'kilimani', name: 'Kilimani' }, { slug: 'kasarani', name: 'Kasarani' },
+                        { slug: 'ruiru', name: 'Ruiru' }, { slug: 'juja', name: 'Juja' },
+                    ] %}
+                        <li><a href="/areas/{{ a.slug }}">{{ a.name }}</a></li>
+                    {% endfor %}
+                </ul>
+            </nav>
+
+            <nav class="site-footer__col" aria-labelledby="ft-caretakers">
+                <h2 id="ft-caretakers">Caretakers</h2>
+                <ul role="list">
+                    <li><a href="/list-your-property">List your property</a></li>
+                    {% if viewer %}
+                        <li><a href="/my/listings">My listings</a></li>
+                    {% else %}
+                        <li><a href="/login">Sign in</a></li>
+                    {% endif %}
+                    <li><a href="/about">How verification works</a></li>
+                </ul>
+            </nav>
+
+            <nav class="site-footer__col" aria-labelledby="ft-company">
+                <h2 id="ft-company">{{ app.name }}</h2>
+                <ul role="list">
+                    <li><a href="/about">About us</a></li>
+                    <li><a href="/contact">Contact</a></li>
+                </ul>
+            </nav>
+        </div>
+
+        <div class="site-footer__bottom">
+            <span>&copy; {{ 'now'|date('Y') }} {{ app.name }}</span>
+            <span class="site-footer__safety">{% include 'components/icon.twig' with { name: 'shield' } only %} View a unit in person before you pay anything.</span>
+        </div>
+    </footer>
     {% endblock %}
 
     <div class="toasts" id="toasts" aria-live="polite"></div>

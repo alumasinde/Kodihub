@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Tests\Integration;
 
 use App\Core\Http\HttpException;
+use App\Core\Http\Request;
+use App\Core\Http\Response;
+use App\Core\Kernel;
 use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
 use App\Modules\Buildings\Building;
@@ -27,6 +30,7 @@ use App\Shared\Support\Geo\SpatialSql;
 use App\Shared\Support\Phone;
 use App\Shared\Support\PublicId;
 use App\Shared\Support\Time;
+use DateTimeImmutable;
 use PDO;
 
 /** Listings: the computed-live rule, bbox, move-in cost, ownership, leads/reports. */
@@ -243,6 +247,78 @@ final class ListingsDatabaseTest extends DatabaseTestCase
         // Soft-deleted -> gone.
         $this->db()->prepare('UPDATE listings SET deleted_at = :now WHERE id = :id')->execute(['now' => '2026-12-07 09:00:00', 'id' => $live->id]);
         $this->assertNotContains($live->publicId, $ids());
+    }
+
+    public function testUnreviewedListingIsInvisibleToThePublic(): void
+    {
+        $owner = $this->caretaker();
+        $pending = $this->track($this->service()->create($owner, $this->building($owner), $this->input(), new AuditActor($owner->id, null, 'test')));
+        $this->assertSame('pending_review', $pending->statusCode);
+        $this->assertTrue($pending->isUnderReview());
+
+        $kernel = new Kernel(dirname(__DIR__, 2));
+        $kernel->boot();
+        $get = static fn (string $path): Response => $kernel->handle(new Request('GET', $path));
+
+        // 404 on both forms: the bare id must not 301 either, or the redirect leaks that it exists.
+        $this->assertSame(404, $get($pending->url())->status());
+        $this->assertSame(404, $get('/l/' . $pending->publicId)->status());
+
+        // Approved and fresh -> public.
+        $this->listings->setStatus($pending->id, 'active', $owner->id, $this->clock->now());
+        $this->listings->markVerified($pending->id, new DateTimeImmutable());
+        $page = $get($pending->url());
+        $this->assertSame(200, $page->status());
+        $this->assertStringNotContainsString('Waiting for review', $page->body());
+    }
+
+    public function testProbationCapsPostsAtFivePerDay(): void
+    {
+        $owner = $this->caretaker();
+        $building = $this->building($owner);
+        $post = fn (): Listing => $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+
+        for ($i = 0; $i < ListingService::PROBATION_DAILY_LIMIT; $i++) {
+            $post();
+        }
+
+        try {
+            $post();
+            $this->fail('The sixth probation post in a day must be refused.');
+        } catch (HttpException $e) {
+            $this->assertSame(429, $e->status());
+            // The oldest post (just now) frees a slot in 24 hours.
+            $this->assertSame((string) (24 * 3600), $e->headers()['Retry-After']);
+        }
+
+        // Deleting a post does not hand the slot back.
+        $this->db()->prepare('UPDATE listings SET deleted_at = :now WHERE id = :id')
+            ->execute(['now' => Time::toDb($this->clock->now()), 'id' => $this->listingIds[0]]);
+        try {
+            $post();
+            $this->fail('A deleted post must still count toward the cap.');
+        } catch (HttpException $e) {
+            $this->assertSame(429, $e->status());
+        }
+
+        // A day later the window has rolled past every post.
+        $this->clock->advance('+1 day +1 second');
+        $this->assertSame('pending_review', $post()->statusCode);
+    }
+
+    public function testTrustedCaretakersAreNotHeldToTheProbationCap(): void
+    {
+        $owner = $this->caretaker();
+        $this->db()->prepare('UPDATE users SET trust_score = :t WHERE id = :id')
+            ->execute(['t' => ListingService::TRUSTED_SCORE, 'id' => $owner->id]);
+        $owner = $this->users->find($owner->id);
+        $this->assertNotNull($owner);
+        $building = $this->building($owner);
+
+        for ($i = 0; $i <= ListingService::PROBATION_DAILY_LIMIT; $i++) {
+            $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+            $this->assertSame('active', $listing->statusCode);
+        }
     }
 
     public function testCardsCarryTheirCoverPhotoFromOneQuery(): void

@@ -205,7 +205,7 @@ Shared Twig partials live in `Shared/View/templates/components/` (layout, card, 
 ### Fragment convention
 
 - One URL serves both a full page and a fragment. Controllers check the `HX-Request` header and render `page.twig` or `fragments/{name}.twig`; both share the same component partials.
-- Markup comes from the server as HTML. JSON is only for data JavaScript renders itself (map pins): a `<script type="application/json">` on page load (encoded with the `json_script` filter), and a hidden `#pins-update[data-pins]` element inside each list fragment. Not a response header (300 pins overflow proxy header limits) and not a `<script>` in the fragment (htmx drops those while `allowScriptTags` is off).
+- Markup comes from the server as HTML. JSON is only for data JavaScript renders itself (map pins), always in a hidden element's `data-pins` attribute (`#pins-data` on page load, `#pins-update` in each list fragment). Never a response header (300 pins overflow proxy header limits) and never a `<script>` block: htmx runs with `allowScriptTags` off and strips scripts from every swap, boosted page loads included.
 - `hx-boost` on internal links swaps `<body>`, so navigation feels instant and the map keeps its state.
 
 ### Interaction patterns

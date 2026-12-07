@@ -1,6 +1,6 @@
 // map.js — the live map (design §5). Leaflet pins + debounced viewport fetch.
 // The list panel refetches via htmx (`refreshListings` event); each response carries its
-// pins as <script type="application/json" id="pins-update">, read after the swap.
+// pins in a hidden #pins-update[data-pins] element, read after the swap.
 // initLiveMap is called by boot.js on every htmx:load; it no-ops on initialized maps.
 import { drawClustered, parseCenter, readPins, tileLayer } from './pins.js';
 import { scan } from './dom.js';

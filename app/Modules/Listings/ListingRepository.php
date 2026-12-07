@@ -258,6 +258,33 @@ final class ListingRepository
             ->execute(['at' => Time::toDb($at), 'id' => $listingId]);
     }
 
+    /**
+     * Serialises one poster's concurrent posts: call inside the create transaction,
+     * before counting, so two parallel requests cannot both pass the daily cap.
+     */
+    public function lockPoster(int $userId): void
+    {
+        $this->db()->prepare('SELECT id FROM users WHERE id = :id FOR UPDATE')->execute(['id' => $userId]);
+    }
+
+    /**
+     * Listings this user posted since $since, deleted ones included (deleting does not
+     * refund the cap), plus when the oldest of them was posted.
+     *
+     * @return array{count: int, oldest: ?DateTimeImmutable}
+     */
+    public function postedSince(int $userId, DateTimeImmutable $since): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM listings WHERE posted_by = :user AND created_at >= :since'
+        );
+        $stmt->execute(['user' => $userId, 'since' => Time::toDb($since)]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $oldest = is_array($row) && is_string($row['oldest'] ?? null) ? Time::fromDb($row['oldest']) : null;
+
+        return ['count' => is_array($row) ? (int) $row['n'] : 0, 'oldest' => $oldest];
+    }
+
     /** Consent YES arrived: a field-onboarded listing goes live with the Field verified badge. */
     public function activateFieldVerified(int $listingId, DateTimeImmutable $at): void
     {

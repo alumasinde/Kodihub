@@ -43,6 +43,17 @@ final class BootTest extends TestCase
         self::assertStringContainsString('KodiHub', $response->body());
     }
 
+    /** htmx strips <script> from boosted swaps, so pins must ride in an attribute. */
+    public function testMapPagesCarryPinsInADataAttribute(): void
+    {
+        foreach (['/', '/map'] as $path) {
+            $body = $this->get($path)->body();
+
+            self::assertMatchesRegularExpression('#<div id="pins-data" hidden data-pins="\[[^"]*\]"></div>#', $body, $path);
+            self::assertStringNotContainsString('<script type="application/json"', $body, $path);
+        }
+    }
+
     public function testUnknownPathIs404(): void
     {
         self::assertSame(404, $this->get('/no-such-page')->status());
