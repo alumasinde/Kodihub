@@ -41,6 +41,10 @@ use App\Modules\Listings\Http\ListingsController;
 use App\Modules\Listings\Http\MyListingsController;
 use App\Modules\Listings\ListingRepository;
 use App\Modules\Listings\ListingService;
+use App\Modules\Renewals\Http\RenewalController;
+use App\Modules\Renewals\RenewalInboundRouter;
+use App\Modules\Renewals\RenewalRepository;
+use App\Modules\Renewals\RenewalService;
 use App\Modules\Seo\AreaRepository;
 use App\Modules\Seo\Http\SeoController;
 use App\Modules\Seo\SeoPageRepository;
@@ -433,10 +437,10 @@ return [
         );
     },
 
-    // Modules that answer replies (Renewals in M13) add their router here.
-    // Modules that claim inbound replies: FieldOps answers consent YES/NO (M12).
+    // Modules that claim inbound replies, in order: FieldOps consent YES/NO (M12),
+    // Renewals 1/2 (M13). Unclaimed replies get the help SMS.
     'notifications.routers' => static function (Container $c): array {
-        return [$c->get('fieldops.inbound_router')];
+        return [$c->get('fieldops.inbound_router'), $c->get('renewals.inbound_router')];
     },
 
     'job.notification.send' => static function (Container $c): SendNotificationJob {
@@ -934,6 +938,39 @@ return [
         $c->get('middleware.session'),
         $c->get('middleware.csrf'),
     ],
+
+    'renewals.repository' => static function (Container $c): RenewalRepository {
+        return new RenewalRepository(static fn (): PDO => $c->get('db'), $c->get('lookups'));
+    },
+
+    'renewals.service' => static function (Container $c): RenewalService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $config = $c->get('config');
+        $cfg = $config->section('renewals');
+
+        return new RenewalService(
+            $c->get('renewals.repository'),
+            $c->get('listings.repository'),
+            $c->get('accounts.users'),
+            $c->get('notifications'),
+            $c->get('audit'),
+            $clock,
+            rtrim($config->string('app.url'), '/'),
+            (int) ($cfg['ask_after_days'] ?? 6),
+            (int) ($cfg['give_up_after_days'] ?? 14),
+            (int) ($cfg['open_hours'] ?? 72),
+            (int) ($cfg['link_ttl_days'] ?? 7),
+        );
+    },
+
+    'renewals.inbound_router' => static function (Container $c): RenewalInboundRouter {
+        return new RenewalInboundRouter($c->get('renewals.service'));
+    },
+
+    'controller.renewals' => static function (Container $c): RenewalController {
+        return new RenewalController($c->get('view'), $c->get('renewals.service'), $c->get('hasher'));
+    },
 
     'controller.system' => static function (Container $c): SystemController {
         return new SystemController($c->get('view'));

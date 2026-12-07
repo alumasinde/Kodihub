@@ -550,6 +550,7 @@ Every webhook is idempotent: `provider_ref` is unique, so repeated deliveries ar
 2. **Only one open question per phone at a time.** A caretaker with several units gets the next one after answering, so a reply of "1" is never ambiguous.
 3. A reply of 1 resets `last_verified_at`. A reply of 2 sets the status to `taken`. No reply means the listing drops off the map on day 7.
 4. The same question also goes out as a link to a page with buttons that submit a POST. A plain GET never changes anything, because link previews would trigger it.
+5. As built (M13): `reminders:send` (run hourly) asks each caretaker about their oldest due unit. A question is open for 72 hours (`config/renewals.php`); after that, or once it is answered, the next unit can be asked. Each unit is asked once per confirmation. The link token is 256 random bits, and only its sha256 is stored. The link answers for 7 days, and only while the listing is active; the first answer wins. If the daily SMS cap suppresses the question, the row is dropped so a later run asks again.
 
 **C. Renter reports a listing**
 1. Two separate "taken" reports within 48 hours set the status to `disputed`, which hides the listing.

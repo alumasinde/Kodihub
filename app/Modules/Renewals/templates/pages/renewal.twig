@@ -1,0 +1,52 @@
+{% extends 'base.twig' %}
+{% block title %}Is it still vacant? · {{ app.name }}{% endblock %}
+
+{% block head %}
+    {# The URL is the credential: keep it out of Referer headers and search engines. #}
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm renewal">
+    <p class="muted renewal__eyebrow">{% include 'components/icon.twig' with { name: 'clock' } only %} 7-day check</p>
+    <h1>{{ renewal.unit }}</h1>
+
+    {% if done == 'answered' or (done is null and renewal.isAnswered) %}
+        <div class="card renewal__result" role="status">
+            {% if renewal.answerCode == 'vacant' %}
+                {% include 'components/badge.twig' with { label: 'Confirmed vacant', tone: 'verified', icon: 'circle-check' } only %}
+                <p>Thanks. The listing stays on the map for another 7 days.</p>
+            {% else %}
+                {% include 'components/badge.twig' with { label: 'Marked taken', tone: 'plain', icon: 'circle-check' } only %}
+                <p>Thanks. The listing is off the map, so renters stop calling about it.</p>
+            {% endif %}
+        </div>
+    {% elseif done == 'already_answered' %}
+        <div class="card renewal__result" role="status">
+            <p>This question was already answered{% if renewal.answerCode %} ({{ renewal.answerCode == 'vacant' ? 'still vacant' : 'taken' }}){% endif %}. Nothing changed.</p>
+        </div>
+    {% elseif not renewal.listingIsOpen or done == 'listing_inactive' %}
+        <div class="card renewal__result" role="status">
+            <p>This listing is no longer active, so there is nothing to confirm.</p>
+        </div>
+    {% elseif expired or done == 'expired' %}
+        <div class="card renewal__result" role="status">
+            <p>This link has expired. Sign in and open <a href="/my/listings">My listings</a> to update the unit.</p>
+        </div>
+    {% else %}
+        <p class="muted">Is this unit still vacant? Your answer keeps the map honest: renters only see places confirmed in the last 7 days.</p>
+        {# Plain POST buttons: opening the link (or a link preview fetching it) never answers. #}
+        <form method="post" action="/r/{{ token }}" class="renewal__answers">
+            {{ csrf_field() }}
+            <button class="btn" type="submit" name="answer" value="vacant">
+                {% include 'components/icon.twig' with { name: 'circle-check' } only %} Yes, still vacant
+            </button>
+            <button class="btn btn--ghost" type="submit" name="answer" value="taken">
+                {% include 'components/icon.twig' with { name: 'x' } only %} No, it is taken
+            </button>
+        </form>
+        <p class="muted renewal__sms">You can also reply 1 (vacant) or 2 (taken) to our SMS.</p>
+    {% endif %}
+</main>
+{% endblock %}

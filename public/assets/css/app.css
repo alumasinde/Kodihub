@@ -1369,3 +1369,13 @@ body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100
 }
 .site-footer__safety { display: inline-flex; align-items: center; gap: var(--space-2); }
 .site-footer__safety .icon { width: 1rem; height: 1rem; color: #fbbf24; }
+
+/* Renewal link page (/r/{token}): one question, two big answers. */
+.renewal h1 { margin: var(--space-2) 0 var(--space-3); }
+.renewal__eyebrow { display: inline-flex; align-items: center; gap: var(--space-2); margin: 0; }
+.renewal__answers { display: grid; gap: var(--space-3); margin: var(--space-5) 0 var(--space-3); }
+.renewal__answers .btn { justify-content: center; min-height: 3rem; }
+.renewal__result { display: grid; gap: var(--space-3); padding: var(--space-5); }
+.renewal__result p { margin: 0; }
+.renewal__result .badge { justify-self: start; }
+.renewal__sms { font-size: .875rem; }

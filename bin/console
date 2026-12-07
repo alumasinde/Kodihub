@@ -46,7 +46,7 @@ $commands = [
     'queue:retry'      => 'Put a failed job back on its queue: queue:retry <id|all>',
     'notify:test'      => 'Queue an SMS: notify:test <+2547…> [template, default test]',
     'user:create'      => 'Create an account: user:create <+2547…> <first> <last> [--role=caretaker]',
-    'reminders:send'   => 'Send due renewal reminders (M13)',
+    'reminders:send'   => 'Ask caretakers about units due their 7-day check (run hourly) [--limit=N]',
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
     'seo:check'        => 'Check config/seo.php against the category and kind lookups',
@@ -83,6 +83,7 @@ $exit = match (true) {
     $command === 'demo:seed' => cmd_demo_seed($kernel, array_slice($argv, 2)),
     $command === 'notify:test' => cmd_notify_test($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? 'test')),
     $command === 'user:create' => cmd_user_create($kernel, array_slice($argv, 2)),
+    $command === 'reminders:send' => cmd_reminders_send($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -732,6 +733,21 @@ function cmd_demo_seed(Kernel $kernel, array $args): int
     }
     echo "Seeded {$made['listings']} listings in {$made['buildings']} buildings across {$made['areas']} areas"
         . " ({$made['users']} caretakers, {$made['photos']} photos). Run seo:refresh next.\n";
+
+    return 0;
+}
+
+/** @param list<string> $args */
+function cmd_reminders_send(Kernel $kernel, array $args): int
+{
+    $service = $kernel->container()->get('renewals.service');
+    assert($service instanceof App\Modules\Renewals\RenewalService);
+    $limit = (int) (option($args, 'limit') ?? (string) ($kernel->config()->section('renewals')['batch_limit'] ?? 500));
+
+    // Safe to run often: one open question per caretaker, one ask per unit per cycle.
+    // SMS sent during quiet hours wait in the queue until morning.
+    $asked = $service->sendDue(max(1, $limit));
+    echo "Asked {$asked} caretaker" . ($asked === 1 ? '' : 's') . " about a unit due its 7-day check.\n";
 
     return 0;
 }

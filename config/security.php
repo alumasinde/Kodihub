@@ -69,6 +69,14 @@ return [
         'upload.step' => [
             ['limit' => 120, 'window' => 3600, 'scope' => 'user'],
         ],
+        // Renewal links (/r/{token}): the token is 256 random bits, these only bound scanners.
+        'renewal.view' => [
+            ['limit' => 30, 'window' => 60, 'scope' => 'ip'],
+        ],
+        'renewal.answer' => [
+            ['limit' => 10, 'window' => 60, 'scope' => 'ip'],
+            ['limit' => 60, 'window' => 3600, 'scope' => 'ip'],
+        ],
         // Provider callbacks come from a few IPs in bursts.
         'hooks' => [
             ['limit' => 600, 'window' => 60, 'scope' => 'ip'],
