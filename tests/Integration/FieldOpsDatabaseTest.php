@@ -171,6 +171,43 @@ final class FieldOpsDatabaseTest extends DatabaseTestCase
         self::assertFalse($still->isLive($this->clock->now()));
     }
 
+    public function testWhatsAppYesButtonConsentsToThatOnboardingOnly(): void
+    {
+        $agent = $this->agent();
+        $caretakerPhone = self::freshPhone();
+        $this->usedPhones[] = $caretakerPhone;
+        $result = $this->service()->onboard(
+            $agent, $this->buildingData(), $this->unitData(),
+            'Faith', 'Njeri', Phone::parse($caretakerPhone),
+            new AuditActor($agent->id, null, 'test'),
+        );
+        $onboarding = $result['onboarding'];
+        $this->onboardingIds[] = $onboarding->id;
+        $this->listingIds[] = $result['listing']->id;
+        $this->buildingIds[] = $onboarding->buildingId;
+
+        $stranger = self::freshPhone();
+        $this->usedPhones[] = $stranger;
+        self::assertFalse($this->router()->routePayload($this->inbound($stranger, 'Yes'), Phone::parse($stranger), $onboarding->id, 'y'));
+        self::assertSame(Onboarding::AWAITING, $this->onboardings->find($onboarding->id)?->status);
+
+        $tap = $this->notifRepo->insertInbound('whatsapp', $caretakerPhone, 'Yes', 'wamid.' . bin2hex(random_bytes(8)), $this->clock->now(), $this->clock->now(), 'v1.c.tap');
+        self::assertNotNull($tap);
+        self::assertTrue($this->router()->routePayload($tap, Phone::parse($caretakerPhone), $onboarding->id, 'y'));
+        $after = $this->onboardings->find($onboarding->id);
+        self::assertNotNull($after);
+        self::assertSame(Onboarding::CONSENTED, $after->status);
+        self::assertNotNull($after->consentId);
+        self::assertSame('whatsapp', self::scalar(
+            $this->db(), 'SELECT nc.code FROM consents c JOIN notification_channels nc ON nc.id = c.channel_id WHERE c.id = ?', [$after->consentId],
+        ), 'the consent records where the answer came from');
+        self::assertNotNull(self::scalar($this->db(), 'SELECT went_live_at FROM listings WHERE id = ?', [$result['listing']->id]));
+
+        // A late "No" tap on an answered ask changes nothing.
+        self::assertTrue($this->router()->routePayload($this->inbound($caretakerPhone, 'No'), Phone::parse($caretakerPhone), $onboarding->id, 'n'));
+        self::assertSame(Onboarding::CONSENTED, $this->onboardings->find($onboarding->id)?->status);
+    }
+
     public function testUnrelatedYesIsNotOurs(): void
     {
         // Nobody asked this number anything — the router passes it on.

@@ -164,6 +164,28 @@ final class RenewalsDatabaseTest extends DatabaseTestCase
         self::assertFalse($this->router()->route($this->inbound($phone, '1'), $phone, '1'));
     }
 
+    public function testWhatsAppButtonsAnswerThatQuestionOnlyFromTheCaretakersPhone(): void
+    {
+        $caretaker = $this->caretaker();
+        $a = $this->unit($caretaker, '-6 days -1 hour');
+        $renewalId = $this->service()->askNext($caretaker->id);
+        self::assertNotNull($renewalId);
+
+        $stranger = Phone::parse(self::freshPhone());
+        $this->phones[] = $stranger->e164();
+        self::assertFalse($this->router()->routePayload($this->inbound($stranger, 'Taken'), $stranger, $renewalId, 't'), 'not their question');
+        self::assertFalse($this->router()->routePayload($this->inbound($caretaker->phone, 'x'), $caretaker->phone, $renewalId, 'x'), 'unknown answer');
+
+        self::assertTrue($this->router()->routePayload($this->inbound($caretaker->phone, 'Still vacant'), $caretaker->phone, $renewalId, 'v'));
+        self::assertSame('vacant', $this->renewals->find($renewalId)?->answerCode);
+        self::assertSame('whatsapp', self::scalar($this->db(), 'SELECT c.code FROM renewals r JOIN renewal_channels c ON c.id = r.channel_id WHERE r.id = ?', [$renewalId]));
+        self::assertTrue($this->listings->findByPublicId($a->publicId)?->isLive($this->clock->now()));
+
+        // A second tap (or the other button) changes nothing and gets no help text.
+        self::assertTrue($this->router()->routePayload($this->inbound($caretaker->phone, 'Taken'), $caretaker->phone, $renewalId, 't'));
+        self::assertSame('vacant', $this->renewals->find($renewalId)?->answerCode);
+    }
+
     public function testRepliesOnlyMatchTheirOwnPhone(): void
     {
         $caretaker = $this->caretaker();

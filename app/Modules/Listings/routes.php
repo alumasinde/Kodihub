@@ -26,6 +26,7 @@ return static function (Router $r, Container $c): void {
     $r->get('/my/leads', 'controller.my_home@leads', ['auth']);
     $r->get('/my/account', 'controller.my_home@account', ['auth']);
     $r->post('/my/account/sign-out-others', 'controller.my_home@signOutOthers', ['auth', 'rate:my.write']);
+    $r->post('/my/account/reminders', 'controller.my_home@reminders', ['auth', 'rate:my.write']);
     $r->post('/my/listings/{id:[0-9A-Za-z]{26}}/confirm', 'controller.my_home@confirm', ['auth', 'rate:my.write']);
     $r->post('/my/listings/{id:[0-9A-Za-z]{26}}/taken', 'controller.my_home@taken', ['auth', 'rate:my.write']);
 };

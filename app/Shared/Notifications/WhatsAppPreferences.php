@@ -63,6 +63,38 @@ final class WhatsAppPreferences
         )->execute(['sms' => $this->lookups->id(LookupTable::NOTIFICATION_CHANNELS, 'sms'), 'now' => Time::toDb($now), 'user' => $userId]);
     }
 
+    /** STOP on WhatsApp: whoever has an account on this phone goes back to SMS. */
+    public function optOutByPhone(string $phoneE164, DateTimeImmutable $now): int
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE contact_preferences cp JOIN users u ON u.id = cp.user_id
+             SET cp.preferred_channel_id = :sms, cp.whatsapp_opt_in_at = NULL, cp.updated_at = :now
+             WHERE u.phone_e164 = :phone AND cp.whatsapp_opt_in_at IS NOT NULL'
+        );
+        $stmt->execute(['sms' => $this->lookups->id(LookupTable::NOTIFICATION_CHANNELS, 'sms'), 'now' => Time::toDb($now), 'phone' => $phoneE164]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * For the account page: what the person chose, and whether WhatsApp is failing for them.
+     *
+     * @return array{channel: string, unreachable: bool}
+     */
+    public function status(int $userId, DateTimeImmutable $now): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT preferred_channel_id, whatsapp_opt_in_at, whatsapp_unreachable_at FROM contact_preferences WHERE user_id = :user'
+        );
+        $stmt->execute(['user' => $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || $row['whatsapp_opt_in_at'] === null || (int) $row['preferred_channel_id'] !== $this->whatsappId()) {
+            return ['channel' => 'sms', 'unreachable' => false];
+        }
+
+        return ['channel' => 'whatsapp', 'unreachable' => !$this->wantsWhatsApp($userId, $now)];
+    }
+
     /** One more failed WhatsApp send in a row; the last of `unreachableAfter` marks the number unreachable. */
     public function recordFailure(int $userId, DateTimeImmutable $now): void
     {

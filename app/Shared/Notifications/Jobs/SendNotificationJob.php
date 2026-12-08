@@ -79,7 +79,7 @@ final class SendNotificationJob implements JobHandler
         try {
             $body = $this->box->open($job->string('body'));
             $template = null;
-            if ($whatsapp) {
+            if ($whatsapp && isset($job->data['whatsapp'])) { // none: a plain reply in an open chat
                 $data = json_decode($this->box->open($job->string('whatsapp')), true, 8, JSON_THROW_ON_ERROR);
                 $template = WhatsAppTemplateMessage::fromArray(is_array($data) ? $data : []);
             }

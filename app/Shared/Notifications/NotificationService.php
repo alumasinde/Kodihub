@@ -58,7 +58,7 @@ final class NotificationService
         $now = $this->clock->now();
         $phone = $to->phone->e164();
         $critical = $this->policy->isCritical($template);
-        $plan = $critical ? null : $this->whatsapp?->plan($to, $template, $locale, $params, $now);
+        $plan = $critical ? null : $this->whatsapp?->plan($to, $template, $locale, $params, $rendered->body, $now);
         $channel = $plan === null ? 'sms' : 'whatsapp';
         $body = $plan === null ? $rendered->body : $plan['body'];
 
@@ -84,7 +84,7 @@ final class NotificationService
                 'body' => $this->box->seal($plan === null ? $rendered->body : $plan['body']),
                 'not_after' => $ttl > 0 ? $now->getTimestamp() + $delay + $ttl : 0,
             ];
-            if ($plan !== null) {
+            if ($plan !== null && $plan['message'] !== null) {
                 // The template and its values (a renewal link token among them) are sealed too.
                 $job['whatsapp'] = $this->box->seal(json_encode($plan['message']->toArray(), JSON_THROW_ON_ERROR));
             }

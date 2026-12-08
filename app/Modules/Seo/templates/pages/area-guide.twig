@@ -83,8 +83,11 @@
             {% else %}
                 <div class="card u-pad-lg u-center">
                     <h3 class="card__title">Nothing live in {{ area.name }} yet</h3>
-                    <p class="muted">Vacancies here get verified and posted as they open, check back soon, or browse the map.</p>
-                    <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
+                    <p class="muted">Vacancies here get verified and posted as they open. Get a message when one does, or browse the map.</p>
+                    <div class="u-row u-center">
+                        {% include 'components/alert-cta.twig' with { query: { area: area.slug, kind: 'house' }, from: '/areas/' ~ area.slug, primary: true } only %}
+                        <a class="btn btn--ghost" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Open the map</a>
+                    </div>
                 </div>
             {% endfor %}
         </div>

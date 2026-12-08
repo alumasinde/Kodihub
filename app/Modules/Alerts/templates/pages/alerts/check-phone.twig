@@ -1,0 +1,21 @@
+{% extends 'base.twig' %}
+{% block title %}Check your phone · {{ app.name }}{% endblock %}
+
+{% block head %}
+    <meta name="robots" content="noindex">
+{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Check your phone</h1>
+    <div class="card u-pad" role="status">
+        {% if channel == 'whatsapp' %}
+            <p>We sent you a message. Tap <b>Yes, alert me</b> on WhatsApp, or reply <b>YES</b> if it came by SMS.</p>
+        {% else %}
+            <p>We sent you an SMS. Reply <b>YES</b> to turn the alert on.</p>
+        {% endif %}
+        <p class="muted">Nothing arrived? It can take a minute. If you asked a few minutes ago, we updated that request instead of sending another message.</p>
+    </div>
+    <p class="u-mt-4"><a class="btn btn--ghost" href="/map">Back to the map</a></p>
+</main>
+{% endblock %}

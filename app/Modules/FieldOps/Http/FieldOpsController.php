@@ -39,6 +39,7 @@ final class FieldOpsController
         private readonly Hasher $hasher,
         private readonly string $mapCenter,
         private readonly string $mapTileUrl,
+        private readonly bool $whatsappEnabled = false,
     ) {
     }
 
@@ -60,6 +61,7 @@ final class FieldOpsController
             'area_groups' => $this->areas->pickerGroups(),
             'map_center' => $this->mapCenter,
             'tile_url' => $this->mapTileUrl,
+            'whatsapp_enabled' => $this->whatsappEnabled,
         ]);
     }
 
@@ -84,6 +86,7 @@ final class FieldOpsController
         $result = $this->service->onboard(
             $agent, $building, $unit, $firstName, $lastName, $phone,
             AuditActor::fromRequest($request, $this->hasher, $agent->id),
+            $request->input('prefers_whatsapp') === '1',
         );
 
         return Response::redirect('/field?sent=1&sms=' . ($result['sms_sent'] ? '1' : '0'));

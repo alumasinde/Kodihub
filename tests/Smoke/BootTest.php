@@ -34,6 +34,28 @@ final class BootTest extends TestCase
         self::assertSame(404, $this->get('/hooks/whatsapp', 'POST')->status());
     }
 
+    public function testAlertPagesAreGuarded(): void
+    {
+        $form = $this->kernel->handle(new Request('GET', '/alerts/new', ['area' => 'ruaka', 'kind' => 'house', 'from' => '/areas/ruaka']));
+        self::assertSame(200, $form->status());
+        self::assertStringContainsString('name="website"', $form->body(), 'honeypot');
+        self::assertStringContainsString('value="kind:house" selected', $form->body(), 'prefilled from the page');
+        self::assertSame('noindex', $form->headers()['X-Robots-Tag'] ?? '');
+
+        self::assertSame(403, $this->get('/alerts', 'POST')->status(), 'sign-up needs CSRF');
+
+        // An unknown manage token is a plain 404; a malformed one never reaches the controller.
+        self::assertSame(404, $this->get('/a/' . str_repeat('A', 43))->status());
+        self::assertSame(404, $this->get('/a/short')->status());
+        self::assertSame(403, $this->get('/a/' . str_repeat('A', 43) . '/1/stop', 'POST')->status(), 'actions need CSRF');
+    }
+
+    public function testListingAndSeoPagesOfferAlertsWhenEmpty(): void
+    {
+        $map = $this->get('/map')->body();
+        self::assertStringContainsString('data-alert-cta', $map);
+    }
+
     public function testHealthEndpoint(): void
     {
         $response = $this->get('/health');

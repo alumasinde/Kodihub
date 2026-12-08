@@ -31,7 +31,10 @@
                     {% endfor %}
                 </div>
             {% endif %}
-            <a class="btn" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse the map</a>
+            <div class="u-row u-center">
+                {% include 'components/alert-cta.twig' with { query: type.isGroup ? { area: area.slug, kind: type.kind } : { area: area.slug, category: type.code }, from: type.path(area), primary: true } only %}
+                <a class="btn btn--ghost" href="/map">{% include 'components/icon.twig' with { name: 'map-pin' } only %} Browse the map</a>
+            </div>
         </div>
     {% else %}
         <div class="u-stack">

@@ -274,11 +274,11 @@ final class ListingRepository
             'INSERT INTO listings
                 (public_id, building_id, category_id, status_id, floor, rent, deposit_months,
                  water_deposit, power_deposit, agent_fee, viewing_fee, power_type_id, has_three_phase,
-                 frontage_m, description, posted_by, last_verified_at, field_verified_at, created_at, created_by)
+                 frontage_m, description, posted_by, last_verified_at, went_live_at, field_verified_at, created_at, created_by)
              VALUES
                 (:public_id, :building, :category, :status, :floor, :rent, :deposit_months,
                  :water_deposit, :power_deposit, :agent_fee, :viewing_fee, :power_type, :three_phase,
-                 :frontage, :description, :posted_by, :verified_at, :field_verified_at, :now, :actor)'
+                 :frontage, :description, :posted_by, :verified_at, :went_live_at, :field_verified_at, :now, :actor)'
         )->execute([
             'public_id' => $publicId,
             'building' => $buildingId,
@@ -297,6 +297,7 @@ final class ListingRepository
             'description' => $data->description,
             'posted_by' => $actorId,
             'verified_at' => Time::toDb($now),
+            'went_live_at' => $statusCode === 'active' ? Time::toDb($now) : null,
             'field_verified_at' => $fieldVerified ? Time::toDb($now) : null,
             'now' => Time::toDb($now),
             'actor' => $actorId,
@@ -436,8 +437,29 @@ final class ListingRepository
     /** Renewal resets last_verified_at; M13 calls this after a YES answer. */
     public function markVerified(int $listingId, DateTimeImmutable $at): void
     {
-        $this->db()->prepare('UPDATE listings SET last_verified_at = :at WHERE id = :id')
-            ->execute(['at' => Time::toDb($at), 'id' => $listingId]);
+        // A weekly confirmation of a live unit keeps went_live_at; a lapsed one coming back moves it.
+        [$live, $params] = $this->wentLive($at);
+        $this->db()->prepare("UPDATE listings SET {$live}, last_verified_at = :at WHERE id = :id")
+            ->execute(['at' => Time::toDb($at), 'id' => $listingId] + $params);
+    }
+
+    /**
+     * The SET fragment that stamps went_live_at = now when the row was NOT live before this
+     * UPDATE (design §16). It must come first in the SET list: MySQL and MariaDB assign left
+     * to right, so it reads the old status and last_verified_at.
+     *
+     * @return array{0: string, 1: array<string, int|string>}
+     */
+    private function wentLive(DateTimeImmutable $now): array
+    {
+        return [
+            'went_live_at = CASE WHEN status_id = :wl_active AND last_verified_at >= :wl_cutoff THEN went_live_at ELSE :wl_now END',
+            [
+                'wl_active' => $this->lookups->id(LookupTable::LISTING_STATUSES, 'active'),
+                'wl_cutoff' => Time::toDb($now->modify('-' . Listing::LIVE_DAYS . ' days')),
+                'wl_now' => Time::toDb($now),
+            ],
+        ];
     }
 
     /** Two "taken" reports (M14): hidden from the map until the caretaker answers. */
@@ -456,15 +478,16 @@ final class ListingRepository
     /** The caretaker answered the dispute: back to active and confirmed now, or taken. */
     public function settleDispute(int $listingId, bool $stillVacant, ?int $actorId, DateTimeImmutable $now): void
     {
+        [$live, $params] = $stillVacant ? $this->wentLive($now) : ['', []];
         $this->db()->prepare(
-            'UPDATE listings SET status_id = :status, disputed_at = NULL, updated_at = :now, updated_by = :actor'
+            'UPDATE listings SET ' . ($stillVacant ? $live . ', ' : '') . 'status_id = :status, disputed_at = NULL, updated_at = :now, updated_by = :actor'
             . ($stillVacant ? ', last_verified_at = :verified' : '') . ' WHERE id = :id'
         )->execute([
             'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, $stillVacant ? 'active' : 'taken'),
             'now' => Time::toDb($now),
             'actor' => $actorId,
             'id' => $listingId,
-        ] + ($stillVacant ? ['verified' => Time::toDb($now)] : []));
+        ] + ($stillVacant ? ['verified' => Time::toDb($now)] : []) + $params);
     }
 
     /** A renter reported a viewing fee: the Free viewing badge goes. True only the first time. */
@@ -508,26 +531,35 @@ final class ListingRepository
     /** Consent YES arrived: a field-onboarded listing goes live with the Field verified badge. */
     public function activateFieldVerified(int $listingId, DateTimeImmutable $at): void
     {
+        [$live, $params] = $this->wentLive($at);
         $this->db()->prepare(
-            'UPDATE listings SET status_id = :status, last_verified_at = :verified, field_verified_at = :field WHERE id = :id'
+            "UPDATE listings SET {$live}, status_id = :status, last_verified_at = :verified, field_verified_at = :field WHERE id = :id"
         )->execute([
             'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, 'active'),
             'verified' => Time::toDb($at),
             'field' => Time::toDb($at),
             'id' => $listingId,
-        ]);
+        ] + $params);
     }
 
     public function setStatus(int $listingId, string $statusCode, int $actorId, DateTimeImmutable $now): void
     {
+        // Approval (pending_review → active) is a unit going live; other changes are not.
+        [$live, $params] = $statusCode === 'active' ? $this->wentLive($now) : ['', []];
         $this->db()->prepare(
-            'UPDATE listings SET status_id = :status, updated_at = :now, updated_by = :actor WHERE id = :id'
+            'UPDATE listings SET ' . ($live === '' ? '' : $live . ', ') . 'status_id = :status, updated_at = :now, updated_by = :actor WHERE id = :id'
         )->execute([
             'status' => $this->lookups->id(LookupTable::LISTING_STATUSES, $statusCode),
             'now' => Time::toDb($now),
             'actor' => $actorId,
             'id' => $listingId,
-        ]);
+        ] + $params);
+    }
+
+    /** Any undeleted listing by its internal id, photos included (alerts need the first one). */
+    public function findById(int $id): ?Listing
+    {
+        return $this->find($id);
     }
 
     private function find(int $id): ?Listing

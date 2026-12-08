@@ -177,6 +177,13 @@
                 {% else %}
                     <p class="contact-card__note muted">This vacancy is no longer listed.</p>
                 {% endif %}
+                {% if live %}
+                    {% set share_text = listing.categoryLabel ~ ' at ' ~ listing.buildingName ~ ', ' ~ listing.areaName ~ ': KSh ' ~ listing.rent|number_format(0, '.', ',') ~ '/month on KodiHub ' ~ share_url %}
+                    <a class="btn btn--ghost contact-card__report" href="https://wa.me/?text={{ share_text|url_encode }}"
+                       target="_blank" rel="noopener noreferrer nofollow">
+                        {% include 'components/icon.twig' with { name: 'whatsapp' } only %} Share on WhatsApp
+                    </a>
+                {% endif %}
                 {% if not preview|default(false) %}
                 <button class="btn btn--ghost contact-card__report" type="button" data-modal-open="#report-dialog">
                     {% include 'components/icon.twig' with { name: 'flag' } only %} Report this listing

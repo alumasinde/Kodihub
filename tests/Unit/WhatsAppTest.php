@@ -23,7 +23,7 @@ final class WhatsAppTest extends TestCase
 
     private static function message(): WhatsAppTemplateMessage
     {
-        return new WhatsAppTemplateMessage('kodihub_renewal_check', 'en', ['1BR, Ruaka'], 'abc_DEF-123');
+        return new WhatsAppTemplateMessage('kodihub_renewal_check', 'en', ['1BR, Ruaka'], [['type' => 'url', 'value' => 'abc_DEF-123']]);
     }
 
     public function testSendBuildsATemplateMessageWithBodyParamsAndUrlButton(): void
@@ -100,14 +100,16 @@ final class WhatsAppTest extends TestCase
         self::assertSame(self::message()->toArray(), $round->toArray());
 
         foreach ([
-            ['Bad Name', 'en', [], null],
-            ['ok', 'english', [], null],
-            ['ok', 'en', [], '../../evil'],
-            ['ok', 'en', [], 'a b'],
-        ] as [$name, $language, $params, $suffix]) {
+            ['Bad Name', 'en', [], []],
+            ['ok', 'english', [], []],
+            ['ok', 'en', [], [['type' => 'url', 'value' => '../../evil']]],
+            ['ok', 'en', [], [['type' => 'url', 'value' => 'a b']]],
+            ['ok', 'en', [], [['type' => 'payload', 'value' => 'v1.r.1.v.<script>']]],
+            ['ok', 'en', [], [['type' => 'call', 'value' => '0712345678']]],
+        ] as [$name, $language, $params, $buttons]) {
             try {
-                new WhatsAppTemplateMessage($name, $language, $params, $suffix);
-                self::fail("accepted {$name}/{$language}/{$suffix}");
+                new WhatsAppTemplateMessage($name, $language, $params, $buttons);
+                self::fail("accepted {$name}/{$language}/" . json_encode($buttons));
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
             }

@@ -65,13 +65,49 @@ return [
         'login_code' => ['critical' => true, 'queue' => 'high', 'ttl' => 300],
         'opt_out' => ['critical' => true, 'queue' => 'high'],
         'opt_in' => ['critical' => true, 'queue' => 'high'],
-        'consent' => ['queue' => 'default'],
+        // WhatsApp versions (design §18). Buttons in the template's order: ['reply' => answer] is a
+        // quick reply whose payload is signed for 'kind' + the id in param 'ref'; ['url' => param,
+        // 'prefix' => path] is a link button carrying what follows app.url + prefix. 'image' names
+        // a param holding one of our photo URLs (header). `php bin/console whatsapp:templates --print`
+        // prints what to create in Meta for each.
+        'consent' => ['queue' => 'default', 'whatsapp' => [
+            'template' => 'kodihub_consent', 'params' => ['agent', 'building'], 'kind' => 'c', 'ref' => 'ref',
+            'buttons' => [['reply' => 'y'], ['reply' => 'n']], 'fallback' => true,
+        ]],
         'renewal_check' => ['queue' => 'default', 'ttl' => 86400, 'whatsapp' => [
-            'template' => 'kodihub_renewal_check', 'params' => ['unit'], 'url' => ['param' => 'link', 'prefix' => '/r/'], 'fallback' => true,
+            'template' => 'kodihub_renewal_check', 'params' => ['unit'], 'kind' => 'r', 'ref' => 'ref',
+            'buttons' => [['reply' => 'v'], ['reply' => 't'], ['url' => 'link', 'prefix' => '/r/']], 'fallback' => true,
         ]],
         'dispute_check' => ['queue' => 'high', 'ttl' => 86400, 'whatsapp' => [
-            'template' => 'kodihub_dispute_check', 'params' => ['unit'], 'url' => ['param' => 'link', 'prefix' => '/r/'], 'fallback' => true,
+            'template' => 'kodihub_dispute_check', 'params' => ['unit'], 'kind' => 'r', 'ref' => 'ref',
+            'buttons' => [['reply' => 'v'], ['reply' => 't'], ['url' => 'link', 'prefix' => '/r/']], 'fallback' => true,
         ]],
+        // Sent once when someone picks WhatsApp in their account: proves the number works, offers Stop.
+        'whatsapp_welcome' => ['queue' => 'default', 'ttl' => 86400, 'whatsapp' => [
+            'template' => 'kodihub_welcome', 'params' => [], 'kind' => 'w', 'ref' => 'ref',
+            'buttons' => [['reply' => 's']], 'fallback' => false,
+        ]],
+        // The answer to STOP on WhatsApp goes by SMS, at any hour, like opt_out.
+        'whatsapp_stopped' => ['critical' => true, 'queue' => 'high'],
+        'whatsapp_started' => ['queue' => 'high', 'ttl' => 3600],
+        'whatsapp_media' => ['queue' => 'default', 'ttl' => 3600],
+        // Renter alerts (design §16). alert_confirm is the double opt-in: critical-free, but its
+        // own limits (per IP and phone) stop it being used to spam a number.
+        'alert_confirm' => ['queue' => 'high', 'ttl' => 3600, 'whatsapp' => [
+            'template' => 'kodihub_alert_confirm', 'params' => ['label'], 'kind' => 'a', 'ref' => 'ref',
+            'buttons' => [['reply' => 'y']], 'fallback' => true,
+        ]],
+        'alert_on' => ['queue' => 'high', 'ttl' => 86400],
+        'alert_full' => ['queue' => 'high', 'ttl' => 86400],
+        'alert_match' => ['queue' => 'default', 'ttl' => 43200, 'whatsapp' => [
+            'template' => 'kodihub_alert_match', 'params' => ['unit', 'rent', 'label'], 'image' => 'photo',
+            'buttons' => [['url' => 'link', 'prefix' => '/l/']], 'fallback' => true,
+        ]],
+        'alert_matches' => ['queue' => 'default', 'ttl' => 43200, 'whatsapp' => [
+            'template' => 'kodihub_alert_matches', 'params' => ['count', 'label'],
+            'buttons' => [['url' => 'link', 'prefix' => '/a/']], 'fallback' => true,
+        ]],
+        'alert_ended' => ['queue' => 'default', 'ttl' => 86400],
         'listing_rejected' => ['queue' => 'default', 'ttl' => 86400],
         'moderation_alert' => ['queue' => 'high', 'ttl' => 86400],
         'account_suspended' => ['queue' => 'high', 'ttl' => 86400],

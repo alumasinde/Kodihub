@@ -61,19 +61,19 @@ final class MetaWhatsAppGateway implements WhatsAppGateway
         }
 
         $components = [];
+        if ($message->headerImage !== null) {
+            $components[] = ['type' => 'header', 'parameters' => [['type' => 'image', 'image' => ['link' => $message->headerImage]]]];
+        }
         if ($message->params !== []) {
             $components[] = [
                 'type' => 'body',
                 'parameters' => array_map(static fn (string $p): array => ['type' => 'text', 'text' => $p], $message->params),
             ];
         }
-        if ($message->urlSuffix !== null) {
-            $components[] = [
-                'type' => 'button',
-                'sub_type' => 'url',
-                'index' => '0',
-                'parameters' => [['type' => 'text', 'text' => $message->urlSuffix]],
-            ];
+        foreach ($message->buttons as $index => $button) {
+            $components[] = $button['type'] === 'url'
+                ? ['type' => 'button', 'sub_type' => 'url', 'index' => (string) $index, 'parameters' => [['type' => 'text', 'text' => $button['value']]]]
+                : ['type' => 'button', 'sub_type' => 'quick_reply', 'index' => (string) $index, 'parameters' => [['type' => 'payload', 'payload' => $button['value']]]];
         }
 
         $template = ['name' => $message->name, 'language' => ['code' => $message->language]];
@@ -81,16 +81,26 @@ final class MetaWhatsAppGateway implements WhatsAppGateway
             $template['components'] = $components;
         }
 
+        return $this->post($to, ['type' => 'template', 'template' => $template]);
+    }
+
+    public function sendText(string $to, string $body): SendResult
+    {
+        if ($this->phoneNumberId === '' || $this->token === '') {
+            return SendResult::retryLater('WhatsApp is not configured (WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_TOKEN).');
+        }
+
+        // No link previews: they would fetch the page and show its image to the reader.
+        return $this->post($to, ['type' => 'text', 'text' => ['body' => mb_substr($body, 0, 4096), 'preview_url' => false]]);
+    }
+
+    /** @param array<string, mixed> $message */
+    private function post(string $to, array $message): SendResult
+    {
         try {
             $response = $this->http->postJson(
                 $this->url($this->phoneNumberId . '/messages'),
-                [
-                    'messaging_product' => 'whatsapp',
-                    'recipient_type' => 'individual',
-                    'to' => ltrim($to, '+'),
-                    'type' => 'template',
-                    'template' => $template,
-                ],
+                ['messaging_product' => 'whatsapp', 'recipient_type' => 'individual', 'to' => ltrim($to, '+')] + $message,
                 $this->headers(),
             );
         } catch (HttpClientError $e) {

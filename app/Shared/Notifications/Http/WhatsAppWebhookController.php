@@ -7,30 +7,40 @@ namespace App\Shared\Notifications\Http;
 use App\Core\Http\HttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
+use App\Shared\Notifications\InboundWhatsApp;
+use App\Shared\Notifications\InboundWhatsAppService;
 use App\Shared\Notifications\NotificationRepository;
 use App\Shared\Notifications\WhatsAppFallback;
 use App\Shared\Notifications\WhatsAppPreferences;
 use App\Shared\Support\Clock;
+use DateTimeImmutable;
+use DateTimeZone;
 
 /**
- * Meta WhatsApp webhook (design §18), W1: delivery statuses only.
+ * Meta WhatsApp webhook (design §18): delivery statuses (W1), and messages people send us:
+ * text, button taps and media (W2, handed to InboundWhatsAppService).
  *
  *   GET  /hooks/whatsapp  subscription check: echoes hub.challenge for our verify token
  *   POST /hooks/whatsapp  signed with X-Hub-Signature-256 = HMAC-SHA256(raw body, app secret)
  *
  * The signature is checked before anything is parsed; there is no IP allowlist (Meta's
- * ranges change). Events for another phone number are ignored. Replies and button taps
- * (`messages`) are acknowledged but not handled until W2. Meta retries anything that is
- * not a 200, so bad input gets a 4xx and valid input always a quick 200.
+ * ranges change). Events for another phone number are ignored. Message text is cut to
+ * TEXT_MAX with control characters removed; media is never downloaded, only noted. Meta
+ * retries anything that is not a 200, so bad input gets a 4xx and valid input a quick 200.
  */
 final class WhatsAppWebhookController
 {
     private const REF_MAX = 120;
+    private const TEXT_MAX = 500;
+    /** At most this many messages are taken from one POST (Meta batches a handful). */
+    private const MESSAGES_MAX = 50;
+    private const MEDIA = ['image', 'audio', 'video', 'document', 'sticker', 'location', 'contacts', 'voice'];
 
     public function __construct(
         private readonly NotificationRepository $repo,
         private readonly WhatsAppFallback $fallback,
         private readonly WhatsAppPreferences $preferences,
+        private readonly InboundWhatsAppService $inbound,
         private readonly Clock $clock,
         private readonly string $appSecret,
         private readonly string $verifyToken,
@@ -82,6 +92,9 @@ final class WhatsAppWebhookController
                 foreach (self::list($value['statuses'] ?? null) as $status) {
                     $recorded += $this->status($status) ? 1 : 0;
                 }
+                foreach (array_slice(self::list($value['messages'] ?? null), 0, self::MESSAGES_MAX) as $message) {
+                    $recorded += $this->message($message) ? 1 : 0;
+                }
             }
         }
 
@@ -122,6 +135,49 @@ final class WhatsAppWebhookController
             default:
                 return false; // 'sent' is already recorded when Meta accepted the message
         }
+    }
+
+    /** @param array<mixed> $message */
+    private function message(array $message): bool
+    {
+        $ref = is_string($message['id'] ?? null) ? mb_substr($message['id'], 0, self::REF_MAX) : '';
+        $from = is_string($message['from'] ?? null) ? $message['from'] : '';
+        if ($ref === '' || preg_match('/^\+?[0-9]{6,15}$/', $from) !== 1) {
+            return false;
+        }
+        $type = is_string($message['type'] ?? null) ? $message['type'] : '';
+        $part = is_array($message[$type] ?? null) ? $message[$type] : [];
+        $text = '';
+        $payload = null;
+        $media = null;
+
+        if ($type === 'text') {
+            $text = is_string($part['body'] ?? null) ? $part['body'] : '';
+        } elseif ($type === 'button') { // a quick reply on one of our templates
+            $text = is_string($part['text'] ?? null) ? $part['text'] : '';
+            $payload = is_string($part['payload'] ?? null) ? $part['payload'] : null;
+        } elseif ($type === 'interactive') {
+            $reply = is_array($part['button_reply'] ?? null) ? $part['button_reply'] : [];
+            $text = is_string($reply['title'] ?? null) ? $reply['title'] : '';
+            $payload = is_string($reply['id'] ?? null) ? $reply['id'] : null;
+        } elseif (in_array($type, self::MEDIA, true)) {
+            $media = $type;
+            $text = is_string($part['caption'] ?? null) ? $part['caption'] : '';
+        } else {
+            $media = 'other'; // reactions, orders, unsupported…: noted, answered with the media reply
+        }
+
+        $text = mb_substr(trim((string) preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/u', ' ', $text)), 0, self::TEXT_MAX);
+        if ($payload !== null && strlen($payload) > 160) {
+            $payload = null;
+        }
+        $at = is_numeric($message['timestamp'] ?? null) ? (int) $message['timestamp'] : 0;
+        $now = $this->clock->now();
+        $receivedAt = $at > 0 && $at <= $now->getTimestamp() + 300
+            ? (new DateTimeImmutable('@' . $at))->setTimezone(new DateTimeZone('UTC'))
+            : $now;
+
+        return $this->inbound->receive(new InboundWhatsApp($ref, '+' . ltrim($from, '+'), $text, $payload, $media, $receivedAt));
     }
 
     private function signatureOk(string $raw, string $header): bool

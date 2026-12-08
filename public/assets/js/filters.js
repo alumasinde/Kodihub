@@ -37,8 +37,21 @@ function wire(chips, list) {
 
     const refresh = () => document.body.dispatchEvent(new Event('refreshListings'));
 
+    // "Tell me when": the alert form gets this view and these chips (kind defaults to houses).
+    const cta = chips.querySelector('[data-alert-cta]');
+    cta?.addEventListener('click', () => {
+        const p = state();
+        const q = new URLSearchParams({ from: '/map' });
+        for (const key of ['kind', 'category', 'max_move_in', 'bbox']) {
+            if (p[key]) q.set(key, p[key]);
+        }
+        if (!q.has('kind') && !q.has('category')) q.set('kind', 'house');
+        cta.href = `/alerts/new?${q}`;
+    });
+
     chips.addEventListener('click', (e) => {
         const chip = e.target.closest('[data-filter]');
+        // The alert link is a plain link, not a chip toggle.
         if (!chip || chip.tagName === 'INPUT') return;
         const on = chip.getAttribute('aria-pressed') === 'true';
         // kind and category are single-select; toggles flip independently.

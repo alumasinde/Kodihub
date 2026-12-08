@@ -85,7 +85,11 @@ use App\Shared\Notifications\Gateways\SmsGateway;
 use App\Shared\Notifications\Http\SmsWebhookController;
 use App\Shared\Notifications\Http\WebhookGuard;
 use App\Shared\Notifications\InboundSmsService;
+use App\Shared\Notifications\ButtonPayload;
+use App\Shared\Notifications\InboundWhatsAppService;
 use App\Shared\Notifications\Jobs\RouteInboundJob;
+use App\Shared\Notifications\ReminderSettings;
+use App\Shared\Notifications\WelcomePayloadRouter;
 use App\Shared\Notifications\Jobs\SendNotificationJob;
 use App\Shared\Notifications\NotificationPolicy;
 use App\Shared\Notifications\NotificationRepository;
@@ -612,8 +616,29 @@ return [
             $c->get('notifications.templates'),
             $c->get('whatsapp.preferences'),
             $c->get('notifications.repository'),
+            $c->get('whatsapp.payloads'),
             $c->get('config')->string('app.url'),
             $whatsapp->languages(),
+            // Header photos must be ours: the public photo bucket, or the app itself (local storage).
+            array_values(array_filter([$c->get('config')->string('storage.r2.public_url', ''), $c->get('config')->string('app.url', '')])),
+        );
+    },
+
+    // Signs WhatsApp button payloads; the key is derived from APP_KEY.
+    'whatsapp.payloads' => static fn (Container $c): ButtonPayload => new ButtonPayload($c->get('config')->string('app.key')),
+
+    'whatsapp.inbound' => static function (Container $c): InboundWhatsAppService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new InboundWhatsAppService(
+            $c->get('notifications.repository'),
+            $c->get('notifications'),
+            $c->get('whatsapp.preferences'),
+            $c->get('notifications.keywords'),
+            $c->get('queue'),
+            $c->get('audit'),
+            $clock,
         );
     },
 
@@ -644,6 +669,7 @@ return [
             $c->get('notifications.repository'),
             $c->get('whatsapp.fallback'),
             $c->get('whatsapp.preferences'),
+            $c->get('whatsapp.inbound'),
             $clock,
             $whatsapp->string('app_secret'),
             $whatsapp->string('verify_token'),
@@ -679,7 +705,18 @@ return [
     // Modules that claim inbound replies, in order: FieldOps consent YES/NO (M12),
     // Renewals 1/2 (M13). Unclaimed replies get the help SMS.
     'notifications.routers' => static function (Container $c): array {
-        return [$c->get('fieldops.inbound_router'), $c->get('renewals.inbound_router')];
+        // Order matters: a caretaker's YES to a consent ask is FieldOps', never an alert's.
+        return [$c->get('fieldops.inbound_router'), $c->get('renewals.inbound_router'), $c->get('alerts.inbound_router')];
+    },
+
+    // WhatsApp button taps, one router per payload kind (ButtonPayload).
+    'notifications.payload_routers' => static function (Container $c): array {
+        return [
+            $c->get('fieldops.inbound_router'),
+            $c->get('renewals.inbound_router'),
+            $c->get('alerts.inbound_router'),
+            new WelcomePayloadRouter($c->get('whatsapp.inbound')),
+        ];
     },
 
     'job.notification.send' => static function (Container $c): SendNotificationJob {
@@ -708,12 +745,16 @@ return [
     'job.notification.inbound' => static function (Container $c): RouteInboundJob {
         /** @var list<\App\Shared\Notifications\InboundRouter> $routers */
         $routers = $c->get('notifications.routers');
+        /** @var list<\App\Shared\Notifications\PayloadRouter> $payloadRouters */
+        $payloadRouters = $c->get('notifications.payload_routers');
 
         return new RouteInboundJob(
             $c->get('notifications.repository'),
             $c->get('notifications'),
             $c->get('notifications.keywords'),
             $routers,
+            $payloadRouters,
+            $c->get('whatsapp.payloads'),
         );
     },
 
@@ -1171,6 +1212,86 @@ return [
             $c->get('accounts.sessions'),
             $c->get('hasher'),
             $clock,
+            $c->get('notifications.reminders'),
+        );
+    },
+
+    // ---- Alerts (design §16) ----------------------------------------------------------------
+
+    'alerts.repository' => static function (Container $c): \App\Modules\Alerts\AlertRepository {
+        return new \App\Modules\Alerts\AlertRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('spatial'), $c->get('lookups'));
+    },
+
+    'alerts.service' => static function (Container $c): \App\Modules\Alerts\AlertService {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new \App\Modules\Alerts\AlertService(
+            $c->get('alerts.repository'),
+            $c->get('notifications'),
+            $c->get('notifications.repository'),
+            $c->get('audit'),
+            $clock,
+            $c->get('config')->string('app.url'),
+            $c->get('config')->string('app.key'),
+        );
+    },
+
+    'alerts.matcher' => static function (Container $c): \App\Modules\Alerts\AlertMatcher {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new \App\Modules\Alerts\AlertMatcher(
+            $c->get('alerts.repository'),
+            $c->get('alerts.service'),
+            $c->get('listings.repository'),
+            $c->get('notifications'),
+            $c->get('storage'),
+            $clock,
+            $c->get('config')->string('app.url'),
+        );
+    },
+
+    'alerts.inbound_router' => static fn (Container $c): \App\Modules\Alerts\AlertsInboundRouter
+        => new \App\Modules\Alerts\AlertsInboundRouter($c->get('alerts.service')),
+
+    'controller.alerts' => static function (Container $c): \App\Modules\Alerts\Http\AlertController {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new \App\Modules\Alerts\Http\AlertController(
+            $c->get('view'),
+            $c->get('alerts.service'),
+            $c->get('alerts.repository'),
+            new \App\Modules\Alerts\AlertCriteriaFactory($c->get('lookups'), $c->get('seo.areas'), $c->get('seo.landmarks')),
+            $c->get('listings.repository'),
+            $c->get('lookups'),
+            $c->get('turnstile'),
+            $c->get('hasher'),
+            $clock,
+            $c->get('whatsapp.config')->enabled(),
+        );
+    },
+
+    'notifications.reminders' => static function (Container $c): ReminderSettings {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+
+        return new ReminderSettings(
+            $c->get('whatsapp.preferences'),
+            $c->get('notifications.repository'),
+            $c->get('notifications'),
+            $c->get('notifications.templates'),
+            $c->get('audit'),
+            $clock,
+            $whatsapp->enabled(),
         );
     },
 
@@ -1200,6 +1321,7 @@ return [
             $c->get('public_id'),
             $c->get('audit'),
             $clock,
+            $c->get('whatsapp.config')->enabled() ? $c->get('whatsapp.preferences') : null,
         );
     },
 
@@ -1231,6 +1353,7 @@ return [
             $c->get('hasher'),
             $config->string('app.map.center', '-1.2085,36.7880'),
             $config->string('app.map.tile_url'),
+            $c->get('whatsapp.config')->enabled(),
         );
     },
 

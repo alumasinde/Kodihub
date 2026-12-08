@@ -47,6 +47,10 @@
                 <input type="number" inputmode="numeric" min="0" step="1000" data-filter="max_move_in"
                        value="{{ filter.maxMoveIn ?? '' }}" placeholder="any">
             </label>
+            {# filters.js fills in the current view and chips when tapped (design §16). #}
+            <a class="chip" href="/alerts/new?kind=house&amp;from=/map" data-alert-cta rel="nofollow">
+                {% include 'components/icon.twig' with { name: 'bell' } only %} Tell me when
+            </a>
         </div>
 
         {# hx-target="this" is inherited by links inside the list, so boosted card

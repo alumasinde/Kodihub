@@ -15,5 +15,5 @@ return [
     'Admin' => true,
     'Seo' => true, // design §15; S0 has no routes yet
     'Places' => false, // Phase 2
-    'Alerts' => false, // Phase 2
+    'Alerts' => true, // design §16: renter alerts by SMS / WhatsApp
 ];

@@ -98,7 +98,8 @@ final class RenewalService
                 Recipient::user($caretakerId, $caretaker->phone),
                 // A dispute (M14) asks the same 1/2 question, worded for the renters' reports.
                 $renewal->isDispute() ? 'dispute_check' : 'renewal_check',
-                ['unit' => $renewal->unit(), 'link' => $this->appUrl . '/r/' . $token],
+                // 'ref' names the renewal on the WhatsApp buttons (not in the SMS copy).
+                ['unit' => $renewal->unit(), 'link' => $this->appUrl . '/r/' . $token, 'ref' => $renewalId],
             );
         } catch (\InvalidArgumentException $e) {
             // Unsendable copy (e.g. too many SMS parts): never leave a question open that nobody received.
@@ -133,6 +134,26 @@ final class RenewalService
         }
         $this->renewals->linkInbound($inboundId, $renewal->id);
         $this->answer($renewal, $answer, 'sms', AuditActor::system('sms'));
+
+        return true;
+    }
+
+    /**
+     * A tap on the WhatsApp question's "Still vacant" / "Taken" button. The payload named the
+     * renewal; it must have been asked of this phone's caretaker, and still be in its window.
+     * True when the tap was ours (answered now, or already answered: no help text either way).
+     */
+    public function answerFromButton(Phone $from, int $renewalId, string $answer, int $inboundId): bool
+    {
+        $renewal = $this->renewals->find($renewalId);
+        if ($renewal === null || !$this->renewals->isForPhone($renewalId, $from->e164())) {
+            return false;
+        }
+        if ($renewal->linkExpired($this->clock->now(), $this->linkTtlDays)) {
+            return false; // too old: the help text tells them how to answer
+        }
+        $this->renewals->linkInbound($inboundId, $renewal->id);
+        $this->answer($renewal, $answer, 'whatsapp', AuditActor::system('whatsapp'));
 
         return true;
     }

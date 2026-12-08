@@ -42,7 +42,10 @@ final class NotificationPolicy
      * The WhatsApp version of a template, or null when it has none. Critical templates
      * (login codes, security notices, opt-out replies) never go by WhatsApp (design §18).
      *
-     * @return array{template: string, params: list<string>, url: array{param: string, prefix: string}|null, fallback: bool}|null
+     * Buttons, in the template's order: ['reply' => answer] (quick reply, payload signed for
+     * `kind` and the id in placeholder `ref`) or ['url' => placeholder, 'prefix' => '/r/'].
+     *
+     * @return array{template: string, params: list<string>, buttons: list<array{type: string, value: string, prefix: string}>, kind: string|null, ref: string|null, image: string|null, fallback: bool}|null
      */
     public function whatsapp(string $code): ?array
     {
@@ -56,12 +59,25 @@ final class NotificationPolicy
                 $params[] = $param;
             }
         }
-        $url = $spec['url'] ?? null;
-        $url = is_array($url) && is_string($url['param'] ?? null) && is_string($url['prefix'] ?? null)
-            ? ['param' => $url['param'], 'prefix' => $url['prefix']]
-            : null;
+        $buttons = [];
+        foreach (is_array($spec['buttons'] ?? null) ? $spec['buttons'] : [] as $button) {
+            if (is_array($button) && is_string($button['reply'] ?? null)) {
+                $buttons[] = ['type' => 'reply', 'value' => $button['reply'], 'prefix' => ''];
+            } elseif (is_array($button) && is_string($button['url'] ?? null) && is_string($button['prefix'] ?? null)) {
+                $buttons[] = ['type' => 'url', 'value' => $button['url'], 'prefix' => $button['prefix']];
+            }
+        }
+        $string = static fn (mixed $v): ?string => is_string($v) && $v !== '' ? $v : null;
 
-        return ['template' => $spec['template'], 'params' => $params, 'url' => $url, 'fallback' => ($spec['fallback'] ?? false) === true];
+        return [
+            'template' => $spec['template'],
+            'params' => $params,
+            'buttons' => $buttons,
+            'kind' => $string($spec['kind'] ?? null),
+            'ref' => $string($spec['ref'] ?? null),
+            'image' => $string($spec['image'] ?? null),
+            'fallback' => ($spec['fallback'] ?? false) === true,
+        ];
     }
 
     /** @return list<string> Codes that have a WhatsApp version. */

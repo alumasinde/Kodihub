@@ -1,0 +1,6 @@
+{# "Tell me when" link to the alert form (design §16). Usage:
+   include 'components/alert-cta.twig' with { query: { area: 'ruaka', kind: 'house' }, from: '/areas/ruaka', primary: true } only #}
+<a class="btn {{ primary|default(false) ? '' : 'btn--ghost' }}" rel="nofollow"
+   href="/alerts/new?{{ (query|merge({ from: from|default('') }))|url_encode }}">
+    {% include 'components/icon.twig' with { name: 'bell' } only %} Tell me when one opens
+</a>

@@ -51,7 +51,13 @@ $commands = [
     'staff:reset'      => 'Lost password or authenticator: clear the password [--totp: and the authenticator], end all sessions, print a new setup link: staff:reset <email> [--totp]',
     'staff:roles'      => 'Set the office roles of a staff account: staff:roles <email> <admin,moderator,editor|none>',
     'reminders:send'   => 'Ask caretakers about units due their 7-day check (run hourly) [--limit=N]',
-    'whatsapp:templates' => 'Copy WhatsApp template approvals from Meta (log gateway: approve locally) — run after any change at Meta',
+    'whatsapp:templates' => 'Copy WhatsApp template approvals from Meta (log gateway: approve locally) — run after any change at Meta [--print: what to create at Meta]',
+    'setup:check' => 'Is everything set (keys, DB, Turnstile, SMS, WhatsApp, storage)? Start here before going live',
+    'sms:check' => "Check Africa's Talking credentials (reads the balance, sends nothing) and print the callback URLs [--show-secret]",
+    'whatsapp:check' => 'Check the WhatsApp Cloud API token and number, list template approvals, print the webhook settings',
+    'alerts:send' => 'Renter alerts: send matches and end expired alerts (run every 5 minutes) [--limit=N] [--verbose]',
+    'alerts:prune' => 'Renter alerts: delete stale sign-ups and stopped renters (run daily)',
+    'whatsapp:simulate' => 'Local/staging: pretend a WhatsApp message arrived: <+2547…> ["text"] [--tap=r.42.v|--payload=…|--media=image]',
     'whatsapp:opt-in'  => 'A caretaker asked for WhatsApp: whatsapp:opt-in <+2547…> [--off: back to SMS]',
     'notifications:fallback' => 'Send WhatsApp messages not delivered in time by SMS (run every minute) [--limit=N]',
     'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql|r2> <local|mysql|r2>',
@@ -96,7 +102,13 @@ $exit = match (true) {
     $command === 'staff:reset' => cmd_staff_reset($kernel, array_slice($argv, 2)),
     $command === 'staff:roles' => cmd_staff_roles($kernel, array_slice($argv, 2)),
     $command === 'reminders:send' => cmd_reminders_send($kernel, array_slice($argv, 2)),
-    $command === 'whatsapp:templates' => cmd_whatsapp_templates($kernel),
+    $command === 'whatsapp:templates' => option(array_slice($argv, 2), 'print') !== null ? cmd_whatsapp_templates_print($kernel) : cmd_whatsapp_templates($kernel),
+    $command === 'setup:check' => cmd_setup_check($kernel),
+    $command === 'sms:check' => cmd_sms_check($kernel, array_slice($argv, 2)),
+    $command === 'whatsapp:check' => cmd_whatsapp_check($kernel),
+    $command === 'alerts:send' => cmd_alerts_send($kernel, array_slice($argv, 2)),
+    $command === 'alerts:prune' => cmd_alerts_prune($kernel),
+    $command === 'whatsapp:simulate' => cmd_whatsapp_simulate($kernel, array_slice($argv, 2)),
     $command === 'whatsapp:opt-in' => cmd_whatsapp_opt_in($kernel, array_slice($argv, 2)),
     $command === 'notifications:fallback' => cmd_notifications_fallback($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
@@ -1151,6 +1163,331 @@ function cmd_notifications_fallback(Kernel $kernel, array $args): int
     if ($sent > 0) {
         echo "Sent {$sent} WhatsApp message" . ($sent === 1 ? '' : 's') . " again by SMS (not delivered in time).\n";
     }
+
+    return 0;
+}
+
+/**
+ * The copy to create at Meta for each WhatsApp template (WhatsApp Manager → Message templates),
+ * category Utility. {{n}} are the params in config/notifications.php order. Button labels are
+ * what people see; their payloads are set by us at send time.
+ *
+ * @return array<string, array{body: string, buttons: list<string>, header?: string}>
+ */
+function whatsapp_meta_copy(): array
+{
+    return [
+        'consent' => ['body' => '{{1}} added you as caretaker for {{2}} on KodiHub. Tap Yes to manage it and get vacancy checks.', 'buttons' => ['Yes', 'No']],
+        'renewal_check' => ['body' => 'Is the {{1}} still vacant?', 'buttons' => ['Still vacant', 'Taken', 'Open listing']],
+        'dispute_check' => ['body' => 'Renters say the {{1}} is taken, so it is hidden. Is it still vacant?', 'buttons' => ['Still vacant', 'Taken', 'Open listing']],
+        'whatsapp_welcome' => ['body' => 'Your KodiHub reminders will now come here on WhatsApp. Tap Stop WhatsApp to go back to SMS.', 'buttons' => ['Stop WhatsApp']],
+        'alert_confirm' => ['body' => 'Tap Yes to get KodiHub alerts for {{1}}. Ignore this if you did not ask.', 'buttons' => ['Yes, alert me']],
+        'alert_match' => ['header' => 'Image', 'body' => 'New on KodiHub: {{1}}, {{2}}. It matches your alert for {{3}}.', 'buttons' => ['View']],
+        'alert_matches' => ['body' => '{{1}} new places on KodiHub match your alert for {{2}}.', 'buttons' => ['See them']],
+    ];
+}
+
+/**
+ * Renter alerts (design §16), every 5 minutes: listings that went live × alerts, at most one
+ * message per renter per run; then ends alerts whose 60 days are up.
+ *
+ * @param list<string> $args
+ */
+function cmd_alerts_send(Kernel $kernel, array $args): int
+{
+    $c = $kernel->container();
+    $matcher = $c->get('alerts.matcher');
+    $service = $c->get('alerts.service');
+    assert($matcher instanceof App\Modules\Alerts\AlertMatcher && $service instanceof App\Modules\Alerts\AlertService);
+
+    $result = $matcher->run(max(1, int_option($args, 'limit', 500)));
+    $ended = $service->expire(500);
+    if ($result['sent'] > 0 || $ended > 0 || option($args, 'verbose') !== null) {
+        echo "Alerts: {$result['matched']} match(es), {$result['sent']} message(s) sent, {$ended} alert(s) ended.\n";
+    }
+
+    return 0;
+}
+
+/** Daily: unconfirmed sign-ups after 48 hours; never-confirmed or stopped renters after 90 days. */
+function cmd_alerts_prune(Kernel $kernel): int
+{
+    $c = $kernel->container();
+    $repo = $c->get('alerts.repository');
+    $clock = $c->get('clock');
+    assert($repo instanceof App\Modules\Alerts\AlertRepository && $clock instanceof Clock);
+    $now = $clock->now();
+    $gone = $repo->prune($now->modify('-' . App\Modules\Alerts\AlertService::CONFIRM_HOURS . ' hours'), $now->modify('-90 days'));
+    echo "Pruned {$gone['pending']} unconfirmed sign-up(s) and {$gone['subscribers']} renter(s).\n";
+
+    return 0;
+}
+
+/** One "  ok/WARN/FAIL  text" line; returns 1 for FAIL so callers can count. */
+function check_line(string $level, string $text): int
+{
+    echo str_pad($level, 6) . '  ' . $text . "\n";
+
+    return $level === 'FAIL' ? 1 : 0;
+}
+
+/** Shows a secret as its first 4 characters and its length, never whole. */
+function mask_secret(string $secret): string
+{
+    return $secret === '' ? '(empty)' : substr($secret, 0, 4) . '… (' . strlen($secret) . ' characters)';
+}
+
+/**
+ * Checks the Africa's Talking settings against the live API (reads the account balance; sends
+ * nothing) and prints the callback URLs to paste into the Africa's Talking dashboard.
+ *
+ * @param list<string> $args --show-secret prints the callback URLs with the secret in them
+ */
+function cmd_sms_check(Kernel $kernel, array $args): int
+{
+    $config = $kernel->config();
+    $fails = 0;
+    $gateway = $config->string('notifications.sms_gateway', 'log');
+    $env = $config->string('app.env');
+    if ($gateway !== 'africastalking') {
+        check_line('WARN', "SMS_GATEWAY={$gateway}: messages are written to sms.txt / var/notifications.log, not sent.");
+        echo "        Set SMS_GATEWAY=africastalking with AT_USERNAME and AT_API_KEY to send real SMS.\n";
+
+        return $env === 'production' ? 1 : 0;
+    }
+
+    $username = $config->string('notifications.africastalking.username');
+    $key = $config->string('notifications.africastalking.api_key');
+    $sender = $config->string('notifications.africastalking.sender_id');
+    $fails += $username === '' ? check_line('FAIL', 'AT_USERNAME is empty.') : check_line('ok', "AT_USERNAME = {$username}" . ($username === 'sandbox' ? ' (sandbox: messages only reach the AT simulator)' : ''));
+    $fails += $key === '' ? check_line('FAIL', 'AT_API_KEY is empty.') : check_line('ok', 'AT_API_KEY = ' . mask_secret($key));
+    check_line($sender === '' ? 'WARN' : 'ok', $sender === ''
+        ? 'SMS_SENDER_ID is empty: messages come from Africa\'s Talking\'s shared number (fine to start).'
+        : "SMS_SENDER_ID = {$sender} (it must be approved on your AT account, or every SMS fails with InvalidSenderId)");
+
+    if ($username !== '' && $key !== '') {
+        $host = $username === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com';
+        try {
+            $response = (new App\Shared\Http\CurlHttpClient(5, 15))->get($host . '/version1/user', ['username' => $username], ['apiKey' => $key, 'Accept' => 'application/json']);
+            $balance = $response->json()['UserData']['balance'] ?? null;
+            $fails += $response->status === 200 && is_string($balance)
+                ? check_line('ok', "Africa's Talking accepted the key. Balance: {$balance}")
+                : check_line('FAIL', "Africa's Talking said HTTP {$response->status}: check AT_USERNAME and AT_API_KEY (and that the key belongs to that username).");
+        } catch (Throwable $e) {
+            $fails += check_line('FAIL', "Could not reach Africa's Talking: " . $e->getMessage());
+        }
+    }
+
+    $secret = $config->string('security.webhooks.secret');
+    /** @var list<string> $ips */
+    $ips = $config->get('security.webhooks.allowed_ips', []);
+    $fails += strlen($secret) < 32
+        ? check_line($env === 'production' ? 'FAIL' : 'WARN', 'WEBHOOK_SECRET should be 32+ random characters (replies and delivery reports are refused without it in production).')
+        : check_line('ok', 'WEBHOOK_SECRET = ' . mask_secret($secret));
+    check_line($ips === ['127.0.0.1'] ? 'WARN' : 'ok', 'WEBHOOK_ALLOWED_IPS = ' . implode(', ', $ips)
+        . ($ips === ['127.0.0.1'] ? " (only this machine: Africa's Talking callbacks will get 403)" : ''));
+
+    $base = rtrim($config->string('app.url'), '/');
+    $shown = option($args, 'show-secret') !== null ? $secret : '<WEBHOOK_SECRET>';
+    echo "\nPaste into Africa's Talking → SMS → Callback URLs:\n";
+    echo "  Incoming messages:  {$base}/hooks/sms/inbound?secret={$shown}\n";
+    echo "  Delivery reports:   {$base}/hooks/sms/delivery?secret={$shown}\n";
+    echo "Then send yourself one: php bin/console notify:test +2547XXXXXXXX\n";
+
+    return $fails > 0 ? 1 : 0;
+}
+
+/** Checks the WhatsApp Cloud API settings against Meta (reads the number; sends nothing). */
+function cmd_whatsapp_check(Kernel $kernel): int
+{
+    [$config, $policy, $templates] = whatsapp_parts($kernel);
+    $fails = 0;
+    try {
+        $config->validate();
+    } catch (RuntimeException $e) {
+        return check_line('FAIL', $e->getMessage());
+    }
+    if ($config->gateway() !== 'meta') {
+        check_line('WARN', 'WHATSAPP_GATEWAY=' . $config->gateway() . ($config->gateway() === 'off' ? ': everything goes by SMS.' : ': messages are written to var/notifications.log, not sent.'));
+
+        return 0;
+    }
+
+    $url = 'https://graph.facebook.com/' . $config->string('graph_version') . '/' . $config->string('phone_number_id');
+    $headers = ['Authorization' => 'Bearer ' . $config->string('token'), 'Accept' => 'application/json'];
+    try {
+        $response = (new App\Shared\Http\CurlHttpClient(5, 15))->get($url, ['fields' => 'display_phone_number,verified_name,quality_rating'], $headers);
+        $data = $response->json() ?? [];
+        if ($response->status === 200 && is_string($data['display_phone_number'] ?? null)) {
+            check_line('ok', 'Meta accepted the token. Number: ' . $data['display_phone_number'] . ' (' . ($data['verified_name'] ?? '?') . '), quality ' . ($data['quality_rating'] ?? '?'));
+        } else {
+            $error = is_array($data['error'] ?? null) && is_string($data['error']['message'] ?? null) ? $data['error']['message'] : "HTTP {$response->status}";
+            $fails += check_line('FAIL', 'Meta refused: ' . mb_substr($error, 0, 200) . ' (check WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID)');
+        }
+    } catch (Throwable $e) {
+        $fails += check_line('FAIL', 'Could not reach Meta: ' . $e->getMessage());
+    }
+
+    if ($fails === 0) {
+        $gateway = $kernel->container()->get('whatsapp.gateway');
+        assert($gateway instanceof App\Shared\Notifications\Gateways\WhatsAppGateway);
+        try {
+            $remote = [];
+            foreach ($gateway->templates() as $t) {
+                $remote[$t['name']] = strtolower($t['status']);
+            }
+            foreach ($policy->whatsappCodes() as $code) {
+                $name = $policy->whatsapp($code)['template'] ?? '';
+                $status = $remote[$name] ?? 'missing';
+                check_line($status === 'approved' ? 'ok' : 'WARN', "template {$name}: {$status}" . ($status === 'approved' ? '' : ' (that message goes by SMS until it is approved)'));
+            }
+        } catch (RuntimeException $e) {
+            $fails += check_line('FAIL', 'Could not list templates (WHATSAPP_WABA_ID, token permissions): ' . $e->getMessage());
+        }
+    }
+
+    $base = rtrim($kernel->config()->string('app.url'), '/');
+    echo "\nIn Meta → WhatsApp → Configuration → Webhook:\n";
+    echo "  Callback URL:  {$base}/hooks/whatsapp\n";
+    echo "  Verify token:  the value of WHATSAPP_VERIFY_TOKEN (" . mask_secret($config->string('verify_token')) . ")\n";
+    echo "  Subscribe to the field: messages\n";
+    echo "Then: php bin/console whatsapp:templates   (copies approvals; run again after any change at Meta)\n";
+
+    return $fails > 0 ? 1 : 0;
+}
+
+/** One screen: is everything the site needs set? Then run the specific checks it names. */
+function cmd_setup_check(Kernel $kernel): int
+{
+    $config = $kernel->config();
+    $env = $config->string('app.env');
+    $prod = $env === 'production';
+    $fails = 0;
+    echo "Environment: {$env}\n\n";
+
+    $key = $config->string('app.key');
+    $fails += strlen($key) < 32 ? check_line('FAIL', 'APP_KEY is missing or short: run php bin/console key:generate') : check_line('ok', 'APP_KEY is set');
+    $url = $config->string('app.url');
+    $fails += $prod && !str_starts_with($url, 'https://') ? check_line('FAIL', "APP_URL must be https in production ({$url})") : check_line('ok', "APP_URL = {$url}");
+
+    try {
+        $kernel->container()->get('db')->query('SELECT 1');
+        check_line('ok', 'Database connects');
+    } catch (Throwable $e) {
+        $fails += check_line('FAIL', 'Database: ' . $e->getMessage());
+    }
+
+    $site = $config->string('security.turnstile.site_key');
+    $secret = $config->string('security.turnstile.secret');
+    $testKeys = str_starts_with($site, '1x0000') || str_starts_with($secret, '1x0000');
+    if ($site === '' || $secret === '') {
+        $fails += check_line($prod ? 'FAIL' : 'WARN', 'Turnstile keys are empty (sign-in and alert forms have no bot check)');
+    } else {
+        $fails += $testKeys ? check_line($prod ? 'FAIL' : 'WARN', 'Turnstile uses Cloudflare\'s TEST keys (they pass every bot)') : check_line('ok', 'Turnstile keys are set');
+    }
+
+    $sms = $config->string('notifications.sms_gateway', 'log');
+    $fails += $sms !== 'africastalking' ? check_line($prod ? 'FAIL' : 'WARN', "SMS_GATEWAY={$sms} (not sending real SMS)") : check_line('ok', 'SMS: Africa\'s Talking (run sms:check)');
+    $whatsapp = $config->string('notifications.whatsapp.gateway', 'off');
+    check_line($whatsapp === 'meta' ? 'ok' : 'WARN', "WhatsApp: {$whatsapp}" . ($whatsapp === 'meta' ? ' (run whatsapp:check)' : ' (everything goes by SMS)'));
+    $storage = $config->string('storage.driver', 'local');
+    check_line($storage === 'r2' ? 'ok' : 'WARN', "Photos: {$storage}" . ($storage === 'r2' ? ' (run storage:check)' : ' (fine on one server; Cloudflare R2 for production)'));
+
+    echo "\nAlways running (systemd, Restart=always): php bin/console queue:work\n";
+    echo "Scheduled jobs (cron):\n";
+    echo "  * * * * *    php bin/console queue:heartbeat && php bin/console notifications:fallback\n";
+    echo "  */5 * * * *  php bin/console alerts:send\n";
+    echo "  0 * * * *    php bin/console reminders:send\n";
+    echo "  30 3 * * *   php bin/console alerts:prune && php bin/console uploads:prune\n";
+
+    return $fails > 0 ? 1 : 0;
+}
+
+/** whatsapp:templates --print: what to create at Meta for each WhatsApp template. */
+function cmd_whatsapp_templates_print(Kernel $kernel): int
+{
+    [$config, $policy] = whatsapp_parts($kernel);
+    $appUrl = rtrim($kernel->config()->string('app.url'), '/');
+    $copy = whatsapp_meta_copy();
+    echo "Create these in WhatsApp Manager → Message templates. Category: Utility. Language: "
+        . implode(', ', array_values($config->languages())) . ".\n\n";
+    foreach ($policy->whatsappCodes() as $code) {
+        $spec = $policy->whatsapp($code);
+        if ($spec === null) {
+            continue;
+        }
+        $c = $copy[$code] ?? ['body' => implode(' ', array_map(static fn (int $i): string => '{{' . ($i + 1) . '}}', array_keys($spec['params']))), 'buttons' => []];
+        echo "== {$spec['template']}   (for {$code})\n";
+        if ($spec['image'] !== null) {
+            echo "   Header: Image (any sample photo)\n";
+        }
+        echo "   Body:   {$c['body']}\n";
+        foreach ($spec['params'] as $i => $name) {
+            echo '           {{' . ($i + 1) . "}} = {$name}\n";
+        }
+        foreach ($spec['buttons'] as $i => $button) {
+            $label = $c['buttons'][$i] ?? 'Button ' . ($i + 1);
+            echo $button['type'] === 'url'
+                ? "   Button: Visit website \"{$label}\", Dynamic URL: {$appUrl}{$button['prefix']}{{1}}\n"
+                : "   Button: Quick reply \"{$label}\"\n";
+        }
+        echo "\n";
+    }
+    echo "Then run `php bin/console whatsapp:templates` once Meta shows them Approved.\n";
+
+    return 0;
+}
+
+/**
+ * Pretends a person sent us a WhatsApp message, without Meta (local and staging only):
+ *   whatsapp:simulate +2547… "1"                  a text reply
+ *   whatsapp:simulate +2547… --payload=v1.r.42.v.…  a button tap (copy it from var/notifications.log)
+ *   whatsapp:simulate +2547… --tap=r.42.v          a button tap, signed here for that phone
+ *   whatsapp:simulate +2547… --media=image         a photo (we answer that we cannot read it)
+ * Then run `php bin/console queue:work --stop-when-empty` to route it.
+ *
+ * @param list<string> $args
+ */
+function cmd_whatsapp_simulate(Kernel $kernel, array $args): int
+{
+    if ($kernel->config()->string('app.env') === 'production') {
+        fwrite(STDERR, "whatsapp:simulate is refused in production.\n");
+
+        return 1;
+    }
+    $phone = Phone::tryParse($args[0] ?? null);
+    if ($phone === null) {
+        fwrite(STDERR, "Usage: whatsapp:simulate <+2547…> [\"text\"] [--payload=…|--tap=kind.id.answer|--media=image]\n");
+
+        return 1;
+    }
+    $c = $kernel->container();
+    $inbound = $c->get('whatsapp.inbound');
+    $payloads = $c->get('whatsapp.payloads');
+    $clock = $c->get('clock');
+    assert($inbound instanceof App\Shared\Notifications\InboundWhatsAppService
+        && $payloads instanceof App\Shared\Notifications\ButtonPayload && $clock instanceof Clock);
+
+    $text = isset($args[1]) && !str_starts_with($args[1], '--') ? $args[1] : '';
+    $payload = option($args, 'payload');
+    $tap = option($args, 'tap');
+    if ($tap !== null) {
+        $parts = explode('.', $tap);
+        if (count($parts) !== 3 || !ctype_digit($parts[1])) {
+            fwrite(STDERR, "--tap is kind.id.answer, e.g. r.42.v (renewal 42, still vacant).\n");
+
+            return 1;
+        }
+        $payload = $payloads->make($parts[0], (int) $parts[1], $parts[2], $phone->e164());
+    }
+    $media = option($args, 'media');
+
+    $message = new App\Shared\Notifications\InboundWhatsApp(
+        'wamid.sim-' . bin2hex(random_bytes(8)), $phone->e164(), $text, $payload, $media, $clock->now(),
+    );
+    $inbound->receive($message);
+    echo 'Received from ' . $phone->e164() . ': ' . ($media !== null ? "[{$media}]" : ($payload !== null ? "tap {$payload}" : "\"{$text}\"")) . ".\n";
+    echo "Run `php bin/console queue:work --stop-when-empty` to answer it (STOP/START already acted).\n";
 
     return 0;
 }

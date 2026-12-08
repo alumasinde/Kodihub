@@ -10,6 +10,12 @@
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Other devices are signed out.' } only %}
     {% elseif done == 'none' %}
         {% include 'components/toast.twig' with { tone: 'warn', message: 'No other devices were signed in.' } only %}
+    {% elseif done == 'whatsapp-on' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Reminders will come on WhatsApp. We sent you a welcome message there.' } only %}
+    {% elseif done == 'sms-on' %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Reminders will come by SMS.' } only %}
+    {% elseif done == 'whatsapp-unavailable' %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'WhatsApp is not available yet. Reminders stay on SMS.' } only %}
     {% endif %}
 
     <div class="card u-pad">
@@ -18,6 +24,28 @@
         {% if account.email %}<p><b>Email</b> {{ account.email }}</p>{% endif %}
         <p class="muted">To change your name or number, contact us: the number is how we confirm your units.</p>
     </div>
+
+    {% if reminders and (whatsapp_enabled or reminders.channel == 'whatsapp') %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">Reminders</h2>
+            <p>Vacancy checks and other messages come by <b>{{ reminders.channel == 'whatsapp' ? 'WhatsApp' : 'SMS' }}</b>.
+                Login codes always come by SMS.</p>
+            {% if reminders.unreachable %}
+                <p class="muted">WhatsApp messages to your number are not being delivered, so we use SMS for now.</p>
+            {% endif %}
+            <form method="post" action="/my/account/reminders">
+                {{ csrf_field() }}
+                {% if reminders.channel == 'whatsapp' %}
+                    <input type="hidden" name="channel" value="sms">
+                    <button class="btn btn--ghost" type="submit">Use SMS instead</button>
+                {% else %}
+                    <input type="hidden" name="channel" value="whatsapp">
+                    <button class="btn btn--ghost" type="submit">Get them on WhatsApp</button>
+                    <p class="muted u-mt-2">We will send one welcome message to {{ account.phone.national }} on WhatsApp. Send STOP there any time to go back to SMS.</p>
+                {% endif %}
+            </form>
+        </section>
+    {% endif %}
 
     <section class="card u-pad u-mt-4">
         <h2 class="u-flush-head">Devices</h2>

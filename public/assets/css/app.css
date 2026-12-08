@@ -916,6 +916,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 0.5); }
 /* ===== Small utilities ===== */
 
 .u-center { text-align: center; }
+.u-row.u-center { justify-content: center; }
 .u-row { display: flex; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
 .u-grow { flex: 1; min-width: 14rem; }
 .u-stack { display: grid; gap: var(--space-4); }

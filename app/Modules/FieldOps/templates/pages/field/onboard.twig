@@ -103,6 +103,12 @@
                 <label for="f-phone">Phone <span class="muted">· the SMS goes here</span></label>
                 <input id="f-phone" name="phone" type="tel" inputmode="tel" required maxlength="20" placeholder="e.g. 0712 345 678">
             </div>
+            {% if whatsapp_enabled %}
+                <div class="field">
+                    <label><input type="checkbox" name="prefers_whatsapp" value="1"> Caretaker prefers WhatsApp</label>
+                    <p class="muted">Tick only if they said so. The consent ask then comes on WhatsApp with Yes/No buttons (SMS if WhatsApp is not ready).</p>
+                </div>
+            {% endif %}
         </section>
 
         <section class="card u-pad u-mt-4">

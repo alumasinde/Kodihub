@@ -957,7 +957,14 @@ Roads and malls are not areas (see the Areas section). A landmark is its own thi
 
 ---
 
-## 16. Phase 2 · A1: SMS alerts ("tell me when") (proposed, for review)
+## 16. Phase 2 · A1: SMS alerts ("tell me when") (built)
+
+**As built (2026-12):** module `app/Modules/Alerts` (migration 0063). Commands: `alerts:send` (every 5 min), `alerts:prune` (daily). Tests: `tests/Integration/AlertsDatabaseTest.php`. Differences from the proposal below:
+- Matching runs only from the 5-minute cron; there is no per-listing job when a unit goes live.
+- `listings.went_live_at` moves only when a unit becomes visible (new, or back after lapsing); a weekly renewal keeps it.
+- `alert_ended` carries a `/map` link instead of a host name.
+- START after STOP lifts the SMS block but does not restore alerts: they need a new sign-up and YES.
+- Quiet hours are not rechecked at send time; the message TTL covers it.
 
 A renter who finds nothing, or wants first pick, leaves their phone and what they want. When a matching vacancy goes live, they get one SMS with a link. This works on every phone and needs no approval beyond the SMS account. WhatsApp delivery comes later (A2), behind the same alerts.
 
@@ -1243,7 +1250,9 @@ Order: D1–D3 before alerts (§16), because alerts will need a place in the sig
 
 ---
 
-## 18. Phase 2 · W: WhatsApp channel (W1 built; W2–W3 proposed)
+## 18. Phase 2 · W: WhatsApp channel (W1–W3 built)
+
+**As built (2026-12):** W2 (incoming messages, STOP/START, signed button payloads `v1.{kind}.{id}.{answer}.{mac}`, free-text replies inside the 23-hour window) and W3 (renewal/consent buttons, WhatsApp alerts with photo header, the account Reminders setting, the field "prefers WhatsApp" box, share links) are built; migration 0066. Commands: `whatsapp:check`, `whatsapp:templates [--print]`, `whatsapp:simulate`, `sms:check`, `setup:check`. Account setup for Meta, Africa's Talking and Cloudflare is in `GUIDE.md`.
 
 Messages a caretaker or renter would rather get on WhatsApp go there, with tap buttons instead of "Reply 1 / 2". SMS stays the base layer: it reaches every phone, it carries everything security-related, and every WhatsApp message that is not delivered falls back to it. W1 is built (see "W1 as built" at the end of this section); W2 and W3 are not. Meta rules and prices change often: check each fact marked *(verify)* against Meta's current documentation before building.
 

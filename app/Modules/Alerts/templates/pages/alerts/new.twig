@@ -1,0 +1,89 @@
+{% extends 'base.twig' %}
+{% block title %}Tell me when · {{ app.name }}{% endblock %}
+
+{% block head %}
+    <meta name="robots" content="noindex">
+{% endblock %}
+
+{# Turnstile is rendered by boot.js (turnstile.js) so it survives htmx swaps. #}
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Tell me when</h1>
+    <p class="muted">Leave your number and we will send one message when a matching vacancy goes live. Free. Stop any time.</p>
+
+    {% if error %}
+        {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+    {% endif %}
+
+    <form method="post" action="/alerts" class="card u-pad">
+        {{ csrf_field() }}
+        <input type="hidden" name="rendered_at" value="{{ rendered_at }}">
+        <input type="hidden" name="area" value="{{ values.area }}">
+        <input type="hidden" name="landmark" value="{{ values.landmark }}">
+        <input type="hidden" name="bbox" value="{{ values.bbox }}">
+        <input type="hidden" name="from" value="{{ values.from }}">
+
+        {% if not values.area and not values.landmark and not values.bbox %}
+            <p class="muted">Open the <a href="/map">map</a> where you want to live, then tap "Tell me when" there.</p>
+        {% endif %}
+
+        <div class="field">
+            <label for="a-what">What are you looking for?</label>
+            <select id="a-what" name="what" required>
+                <option value="">Choose…</option>
+                {% for k in kinds %}
+                    <optgroup label="{{ k.label }}s">
+                        <option value="kind:{{ k.code }}" {% if values.what == 'kind:' ~ k.code %}selected{% endif %}>Any {{ k.label|lower }}</option>
+                        {% for c in categories|filter(c => c.extra('kind_id') == k.id) %}
+                            <option value="category:{{ c.code }}" {% if values.what == 'category:' ~ c.code %}selected{% endif %}>{{ c.label }}</option>
+                        {% endfor %}
+                    </optgroup>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="field">
+            <label for="a-budget">Most you can pay to move in <span class="muted">(KSh, optional)</span></label>
+            <input id="a-budget" name="max_move_in" inputmode="numeric" maxlength="12" value="{{ values.max_move_in }}" placeholder="e.g. 40,000">
+        </div>
+
+        <div class="u-row">
+            <div class="field u-grow">
+                <label for="a-first">First name</label>
+                <input id="a-first" name="first_name" maxlength="60" required autocomplete="given-name" value="{{ values.first_name }}">
+            </div>
+            <div class="field u-grow">
+                <label for="a-last">Last name</label>
+                <input id="a-last" name="last_name" maxlength="60" required autocomplete="family-name" value="{{ values.last_name }}">
+            </div>
+        </div>
+
+        <div class="field">
+            <label for="a-phone">Mobile number</label>
+            <input id="a-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20"
+                   placeholder="0712 345 678" value="{{ values.phone }}">
+        </div>
+
+        {% if whatsapp_enabled %}
+            <fieldset class="field">
+                <legend>Send alerts by</legend>
+                <label><input type="radio" name="channel" value="sms" {% if values.channel != 'whatsapp' %}checked{% endif %}> SMS</label>
+                <label><input type="radio" name="channel" value="whatsapp" {% if values.channel == 'whatsapp' %}checked{% endif %}> WhatsApp</label>
+            </fieldset>
+        {% endif %}
+
+        {# Honeypot: hidden from humans, bots fill it. #}
+        <div class="field u-hidden-field" aria-hidden="true">
+            <label for="website">Website</label>
+            <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+        </div>
+
+        {% if turnstile_site_key %}
+            <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+        {% endif %}
+
+        <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'bell' } only %} Tell me when</button>
+        <p class="muted u-mt-2">We first send one message to check it is your number. Alerts stop after 60 days, or when you reply STOP.</p>
+    </form>
+</main>
+{% endblock %}

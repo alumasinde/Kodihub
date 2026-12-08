@@ -289,28 +289,34 @@ final class NotificationRepository
             ->execute(['channel_id' => $this->channelId($channel), 'recipient' => $recipient]);
     }
 
-    /** STOP also withdraws any consent the phone's owner gave on that channel (design §9). */
+    /**
+     * STOP also withdraws any consent given on that channel (design §9): by the account that
+     * owns the phone, or by the phone alone (a renter's alert sign-up, design §16).
+     */
     public function withdrawConsents(string $phone, string $channel, DateTimeImmutable $at): int
     {
         $stmt = $this->db()->prepare(
-            'UPDATE consents c JOIN users u ON u.id = c.user_id
+            'UPDATE consents c
              SET c.withdrawn_at = :at
-             WHERE u.phone_e164 = :phone AND c.channel_id = :channel_id AND c.withdrawn_at IS NULL'
+             WHERE c.channel_id = :channel_id AND c.withdrawn_at IS NULL
+               AND (c.phone_e164 = :phone OR c.user_id IN (SELECT u.id FROM users u WHERE u.phone_e164 = :phone2))'
         );
-        $stmt->execute(['at' => Time::toDb($at), 'phone' => $phone, 'channel_id' => $this->channelId($channel)]);
+        $stmt->execute(['at' => Time::toDb($at), 'phone' => $phone, 'phone2' => $phone, 'channel_id' => $this->channelId($channel)]);
 
         return $stmt->rowCount();
     }
 
     /** @return int|null The new row id, or null when this provider_ref was already stored (a redelivery). */
-    public function insertInbound(string $channel, string $sender, string $body, string $providerRef, DateTimeImmutable $receivedAt, DateTimeImmutable $now): ?int
+    /** @param string|null $payload A WhatsApp button's payload, or "media:{type}" for media we do not read. */
+    public function insertInbound(string $channel, string $sender, string $body, string $providerRef, DateTimeImmutable $receivedAt, DateTimeImmutable $now, ?string $payload = null): ?int
     {
         $stmt = $this->db()->prepare(
-            'INSERT INTO inbound_messages (channel_id, sender, body, provider_ref, received_at, created_at)
-             VALUES (:channel_id, :sender, :body, :ref, :received_at, :created_at)
+            'INSERT INTO inbound_messages (channel_id, sender, body, payload, provider_ref, received_at, created_at)
+             VALUES (:channel_id, :sender, :body, :payload, :ref, :received_at, :created_at)
              ON DUPLICATE KEY UPDATE id = id'
         );
         $stmt->execute([
+            'payload' => $payload === null ? null : mb_substr($payload, 0, 160),
             'channel_id' => $this->channelId($channel),
             'sender' => $sender,
             'body' => $body,
@@ -323,10 +329,33 @@ final class NotificationRepository
         return $stmt->rowCount() === 1 ? (int) $this->db()->lastInsertId() : null;
     }
 
-    /** @return array{id: int, channel: string, sender: string, body: string}|null */
+    /** 'sms' or 'whatsapp': where one stored inbound message arrived. */
+    public function inboundChannel(int $inboundId): ?string
+    {
+        $stmt = $this->db()->prepare('SELECT channel_id FROM inbound_messages WHERE id = :id');
+        $stmt->execute(['id' => $inboundId]);
+        $id = $stmt->fetchColumn();
+
+        return $id === false ? null : $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $id);
+    }
+
+    /** 'sms' or 'whatsapp': the channel of this phone's newest message to us since $since, or null. */
+    public function lastInboundChannel(string $phone, DateTimeImmutable $since): ?string
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT channel_id FROM inbound_messages WHERE sender = :sender AND received_at >= :since
+             ORDER BY received_at DESC, id DESC LIMIT 1'
+        );
+        $stmt->execute(['sender' => $phone, 'since' => Time::toDb($since)]);
+        $id = $stmt->fetchColumn();
+
+        return $id === false ? null : $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $id);
+    }
+
+    /** @return array{id: int, channel: string, sender: string, body: string, payload: string|null}|null */
     public function findInbound(int $id): ?array
     {
-        $stmt = $this->db()->prepare('SELECT id, channel_id, sender, body FROM inbound_messages WHERE id = :id');
+        $stmt = $this->db()->prepare('SELECT id, channel_id, sender, body, payload FROM inbound_messages WHERE id = :id');
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) {
@@ -338,6 +367,7 @@ final class NotificationRepository
             'channel' => $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $row['channel_id']),
             'sender' => (string) $row['sender'],
             'body' => (string) $row['body'],
+            'payload' => $row['payload'] === null ? null : (string) $row['payload'],
         ];
     }
 

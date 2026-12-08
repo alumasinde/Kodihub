@@ -23,15 +23,15 @@ final class WhatsAppChannel implements Channel
 
     public function send(Message $message): SendResult
     {
-        // Same guard as SMS: only Kenyan mobiles, and only an approved template, ever reach Meta.
+        // Same guard as SMS: only Kenyan mobiles ever reach Meta. No template means a plain
+        // reply inside the person's open chat (they wrote to us within 24 hours).
         $phone = Phone::tryParse($message->to);
         if ($phone === null) {
             return SendResult::failed('Not a Kenyan mobile number.');
         }
-        if ($message->whatsapp === null) {
-            return SendResult::failed('No WhatsApp template on this message.');
-        }
 
-        return $this->gateway->send($phone->e164(), $message->whatsapp);
+        return $message->whatsapp === null
+            ? $this->gateway->sendText($phone->e164(), $message->body)
+            : $this->gateway->send($phone->e164(), $message->whatsapp);
     }
 }

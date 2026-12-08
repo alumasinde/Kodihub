@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Renewals;
 
+use App\Shared\Notifications\ButtonPayload;
 use App\Shared\Notifications\InboundRouter;
+use App\Shared\Notifications\PayloadRouter;
 use App\Shared\Support\Phone;
 
 /**
@@ -12,7 +14,7 @@ use App\Shared\Support\Phone;
  * Anything else, or a digit with no open question, is not ours: the sender
  * then gets the help reply.
  */
-final class RenewalInboundRouter implements InboundRouter
+final class RenewalInboundRouter implements InboundRouter, PayloadRouter
 {
     public function __construct(private readonly RenewalService $renewals)
     {
@@ -26,5 +28,18 @@ final class RenewalInboundRouter implements InboundRouter
         }
 
         return $this->renewals->answerFromSms($from, $m[1] === '1' ? Renewal::VACANT : Renewal::TAKEN, $inboundId);
+    }
+
+    public function kind(): string
+    {
+        return ButtonPayload::RENEWAL;
+    }
+
+    /** "Still vacant" (v) or "Taken" (t) tapped on the WhatsApp question for renewal $id. */
+    public function routePayload(int $inboundId, Phone $from, int $id, string $answer): bool
+    {
+        $mapped = ['v' => Renewal::VACANT, 't' => Renewal::TAKEN][$answer] ?? null;
+
+        return $mapped !== null && $this->renewals->answerFromButton($from, $id, $mapped, $inboundId);
     }
 }

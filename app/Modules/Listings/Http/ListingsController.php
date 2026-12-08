@@ -198,6 +198,8 @@ final class ListingsController
             'distances' => $this->buildingDistances($listing),
             'report_reasons' => $this->lookups->rows(LookupTable::REPORT_REASONS),
             'canonical' => $canonical,
+            // "Share on WhatsApp": a plain wa.me link, no Meta API; the text is built from data.
+            'share_url' => rtrim($this->appUrl, '/') . $canonical,
             'preview' => $preview,
             'now' => $now,
         ]));

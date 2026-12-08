@@ -1,0 +1,62 @@
+{% extends 'base.twig' %}
+{% block title %}Your alerts · {{ app.name }}{% endblock %}
+
+{% block head %}
+    {# The URL is the credential: keep it out of Referer headers and search engines. #}
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block body %}
+<main class="page u-page-sm">
+    <h1>Your alerts</h1>
+    <p class="muted">For <span class="mono">{{ phone }}</span>.</p>
+
+    {% if done %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: {
+            pause: 'Alert paused.', resume: 'Alert is on again.', extend: 'Alert extended by 60 days.', stop: 'Alert stopped.'
+        }[done] } only %}
+    {% endif %}
+    {% if stopped %}
+        {% include 'components/toast.twig' with { tone: 'warn', message: 'You replied STOP, so no alerts are sent. To start again, sign up for a new alert.' } only %}
+    {% endif %}
+
+    {% if matches %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">Still available</h2>
+            <ul>
+                {% for m in matches %}
+                    <li><a href="{{ m.path }}">{{ m.listing.categoryLabel }} · {{ m.listing.buildingName }}, {{ m.listing.areaName }}</a>
+                        <span class="mono">KSh {{ m.listing.rent|number_format(0, '.', ',') }}/mo</span></li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    {% for row in alerts %}
+        {% set a = row.alert %}
+        <section class="card u-pad u-mt-4">
+            <h2 class="u-flush-head">{{ a.label }}</h2>
+            <p class="muted">
+                {% if row.state == 'on' %}On until {{ a.expiresAt|date('j M Y') }}.
+                {% elseif row.state == 'paused' %}Paused. Expires {{ a.expiresAt|date('j M Y') }}.
+                {% else %}Ended.{% endif %}
+            </p>
+            {% if row.state != 'ended' and not stopped %}
+                <div class="u-row">
+                    {% for action in (row.state == 'paused' ? ['resume', 'extend', 'stop'] : ['pause', 'extend', 'stop']) %}
+                        <form method="post" action="/a/{{ token }}/{{ a.id }}/{{ action }}">
+                            {{ csrf_field() }}
+                            <button class="btn btn--ghost btn--sm" type="submit">{{ { pause: 'Pause', resume: 'Resume', extend: 'Extend 60 days', stop: 'Stop' }[action] }}</button>
+                        </form>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </section>
+    {% else %}
+        <p class="u-mt-4">No alerts yet.</p>
+    {% endfor %}
+
+    <p class="u-mt-4"><a class="btn btn--ghost" href="/map">Browse the map</a></p>
+</main>
+{% endblock %}

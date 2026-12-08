@@ -19,6 +19,7 @@ use App\Modules\Listings\MyDashboard;
 use App\Modules\Renewals\Renewal;
 use App\Modules\Renewals\RenewalService;
 use App\Shared\Audit\AuditActor;
+use App\Shared\Notifications\ReminderSettings;
 use App\Shared\Support\Clock;
 use Twig\Environment;
 
@@ -26,8 +27,9 @@ use Twig\Environment;
  * The caretaker's home (design §17):
  *   GET  /my                              overview: what needs doing today
  *   GET  /my/leads                        renters who asked for the number, per unit
- *   GET  /my/account                      name, phone, devices
+ *   GET  /my/account                      name, phone, devices, reminders by SMS or WhatsApp
  *   POST /my/account/sign-out-others      ends every other session
+ *   POST /my/account/reminders            channel=sms|whatsapp (WhatsApp sends a welcome with Stop)
  *   POST /my/listings/{id}/confirm        "Still vacant" (same as an SMS "1")
  *   POST /my/listings/{id}/taken          "Taken" (same as an SMS "2")
  */
@@ -45,6 +47,7 @@ final class MyHomeController
         private readonly AuthSessionRepository $sessions,
         private readonly Hasher $hasher,
         private readonly Clock $clock,
+        private readonly ?ReminderSettings $reminders = null,
     ) {
     }
 
@@ -99,7 +102,24 @@ final class MyHomeController
             'account' => $user,
             'devices' => count($this->sessions->forUser($user->id)),
             'done' => self::done($request),
+            'reminders' => $this->reminders?->status($user->id),
+            'whatsapp_enabled' => $this->reminders?->whatsappEnabled() ?? false,
         ]));
+    }
+
+    /** @param array<string, string> $vars */
+    public function reminders(Request $request, array $vars): Response
+    {
+        $user = $this->user($request);
+        $channel = (string) $request->input('channel', '');
+        if ($this->reminders === null || !in_array($channel, ['sms', 'whatsapp'], true)) {
+            throw HttpException::badRequest('Choose SMS or WhatsApp.');
+        }
+        $done = $this->reminders->choose(
+            $user->id, $user->publicId, $user->phone, $channel, AuditActor::fromRequest($request, $this->hasher, $user->id),
+        );
+
+        return Response::redirect('/my/account?done=' . $done);
     }
 
     /** @param array<string, string> $vars */
@@ -147,7 +167,7 @@ final class MyHomeController
     {
         $done = $request->input('done', '');
 
-        return in_array($done, ['confirmed', 'taken', 'unchanged', 'signed-out', 'none'], true) ? $done : null;
+        return in_array($done, ['confirmed', 'taken', 'unchanged', 'signed-out', 'none', ReminderSettings::ON, ReminderSettings::SMS, ReminderSettings::UNAVAILABLE], true) ? $done : null;
     }
 
     private function user(Request $request): User

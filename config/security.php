@@ -100,6 +100,16 @@ return [
             ['limit' => 120, 'window' => 3600, 'scope' => 'user'],
         ],
         // Renewal links (/r/{token}): the token is 256 random bits, these only bound scanners.
+        // Alert sign-up (design §16): each one can send an SMS, so it is tight per IP and phone.
+        'alert.signup' => [
+            ['limit' => 5, 'window' => 3600, 'scope' => 'ip'],
+            ['limit' => 20, 'window' => 86400, 'scope' => 'ip'],
+            ['limit' => 3, 'window' => 86400, 'scope' => 'phone'],
+        ],
+        // Alert manage links: 256-bit tokens, this only bounds scanners.
+        'alert.manage' => [
+            ['limit' => 30, 'window' => 60, 'scope' => 'ip'],
+        ],
         'renewal.view' => [
             ['limit' => 30, 'window' => 60, 'scope' => 'ip'],
         ],

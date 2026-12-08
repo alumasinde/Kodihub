@@ -19,6 +19,7 @@ use App\Shared\Lookups\LookupService;
 use App\Shared\Lookups\LookupTable;
 use App\Shared\Notifications\NotificationService;
 use App\Shared\Notifications\Recipient;
+use App\Shared\Notifications\WhatsAppPreferences;
 use App\Shared\Support\Clock;
 use App\Shared\Support\Phone;
 use App\Shared\Support\PublicId;
@@ -42,11 +43,12 @@ final class OnboardingService
         private readonly PublicId $publicIds,
         private readonly AuditLogger $audit,
         private readonly Clock $clock,
+        private readonly ?WhatsAppPreferences $whatsapp = null,
     ) {
     }
 
     /** @return array{onboarding: Onboarding, listing: Listing, caretaker: User, sms_sent: bool} */
-    public function onboard(User $agent, BuildingData $building, ListingData $unit, string $firstName, string $lastName, Phone $phone, AuditActor $actor): array
+    public function onboard(User $agent, BuildingData $building, ListingData $unit, string $firstName, string $lastName, Phone $phone, AuditActor $actor, bool $prefersWhatsApp = false): array
     {
         if (!$agent->hasPermission('building.manage')) {
             throw HttpException::forbidden('Only field agents can onboard caretakers.');
@@ -82,11 +84,20 @@ final class OnboardingService
             return ['onboarding' => $onboarding, 'listing' => $listing, 'caretaker' => $caretaker];
         });
 
+        // The caretaker told the agent they prefer WhatsApp: the consent ask (Yes/No buttons)
+        // and later reminders go there once the templates are approved; SMS otherwise. A
+        // number that sent STOP on WhatsApp stays on SMS (routing checks the suppression).
+        if ($prefersWhatsApp && $this->whatsapp !== null) {
+            $this->whatsapp->optIn($result['caretaker']->id, $now);
+            $this->audit->record('contact.whatsapp_opt_in', 'user', $result['caretaker']->publicId, ['via' => 'field_agent'], $actor);
+        }
+
         // After commit — a rolled-back onboarding must never have an SMS out.
         $outcome = $this->notifications->send(
             Recipient::phone($phone, $result['caretaker']->id),
             'consent',
-            ['agent' => $agent->fullName(), 'building' => $building->name],
+            // 'ref' names the onboarding on the WhatsApp Yes/No buttons (not in the SMS copy).
+            ['agent' => $agent->fullName(), 'building' => $building->name, 'ref' => $result['onboarding']->id],
         );
 
         $result['sms_sent'] = $outcome->queued();

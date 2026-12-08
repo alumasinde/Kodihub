@@ -188,6 +188,18 @@ final class RenewalRepository
         return $this->hydrate($stmt->fetch(PDO::FETCH_ASSOC));
     }
 
+    /** Whether this renewal's question went to the caretaker who has this phone. */
+    public function isForPhone(int $renewalId, string $phoneE164): bool
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT 1 FROM renewals r JOIN listings l ON l.id = r.listing_id JOIN buildings b ON b.id = l.building_id
+             JOIN users u ON u.id = b.caretaker_user_id WHERE r.id = :id AND u.phone_e164 = :phone'
+        );
+        $stmt->execute(['id' => $renewalId, 'phone' => $phoneE164]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     public function findByTokenHash(string $hash): ?Renewal
     {
         $stmt = $this->db()->prepare(self::SELECT . ' WHERE r.token_hash = :hash');
