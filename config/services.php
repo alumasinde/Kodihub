@@ -95,6 +95,18 @@ use App\Shared\Notifications\QuietHours;
 use App\Shared\Notifications\SmsKeywords;
 use App\Shared\Notifications\TemplateRenderer;
 use App\Shared\Notifications\TemplateRepository;
+use App\Shared\Notifications\Channels\WhatsAppChannel;
+use App\Shared\Notifications\Gateways\LogWhatsAppGateway;
+use App\Shared\Notifications\Gateways\MetaWhatsAppGateway;
+use App\Shared\Notifications\Gateways\WhatsAppGateway;
+use App\Shared\Notifications\Http\WhatsAppWebhookController;
+use App\Shared\Notifications\WhatsAppConfig;
+use App\Shared\Notifications\WhatsAppFallback;
+use App\Shared\Notifications\WhatsAppPreferences;
+use App\Shared\Notifications\WhatsAppRouting;
+use App\Shared\Storage\R2\R2Config;
+use App\Shared\Storage\R2\R2Storage;
+use App\Shared\Storage\R2\SigV4;
 use App\Shared\Storage\Http\FileController;
 use App\Shared\Storage\Http\UploadController;
 use App\Shared\Storage\Image\ImageProcessor;
@@ -185,7 +197,9 @@ return [
             }
             $user = $c->get('accounts.users')->find((int) $userId);
 
-            return $user !== null && !$user->isSuspended() ? $user : null;
+            // Same rules as the 'auth' middleware (idle, absolute age, staff
+            // browser binding), so an expired session shows no account chrome.
+            return $user !== null && !$user->isSuspended() && $c->get('auth')->sessionIsValid($user, $row, $request) ? $user : null;
         }));
 
 
@@ -497,7 +511,7 @@ return [
     },
 
     'notifications.policy' => static function (Container $c): NotificationPolicy {
-        /** @var array<string, array{critical?: bool, queue?: string, ttl?: int}> $templates */
+        /** @var array<string, array{critical?: bool, queue?: string, ttl?: int, whatsapp?: array<string, mixed>}> $templates */
         $templates = $c->get('config')->get('notifications.templates', []);
 
         return new NotificationPolicy($templates);
@@ -509,27 +523,131 @@ return [
         $config = $c->get('config');
         $clock = $c->get('clock');
         assert($clock instanceof Clock);
-        /** @var array<string, string> $messages */
-        $messages = $config->section('messages');
-
-        $templates = new TemplateRepository(static function () use ($c): PDO {
-            $db = $c->get('db');
-            assert($db instanceof PDO);
-
-            return $db;
-        }, $messages);
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
 
         return new NotificationService(
             $c->get('notifications.repository'),
-            new TemplateRenderer($templates, ['app.name' => $config->string('app.name', 'KodiHub')]),
+            new TemplateRenderer($c->get('notifications.templates'), ['app.name' => $config->string('app.name', 'KodiHub')]),
             $c->get('notifications.policy'),
-            new QuietHours($config->int('notifications.quiet_hours.start', 21), $config->int('notifications.quiet_hours.end', 7)),
+            $c->get('notifications.quiet_hours'),
             $c->get('queue'),
             $c->get('secretbox'),
             $clock,
             $config->int('notifications.daily_cap', 5),
             $config->int('notifications.sms_max_segments', 3),
             $c->get('notifications.dev_file'),
+            $whatsapp->enabled() ? $c->get('whatsapp.routing') : null,
+        );
+    },
+
+    'notifications.templates' => static function (Container $c): TemplateRepository {
+        /** @var array<string, string> $messages */
+        $messages = $c->get('config')->section('messages');
+
+        return new TemplateRepository(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $messages);
+    },
+
+    'notifications.quiet_hours' => static fn (Container $c): QuietHours => new QuietHours(
+        $c->get('config')->int('notifications.quiet_hours.start', 21),
+        $c->get('config')->int('notifications.quiet_hours.end', 7),
+    ),
+
+    // ---- WhatsApp (design §18): off unless WHATSAPP_GATEWAY says otherwise ---------------
+
+    'whatsapp.config' => static function (Container $c): WhatsAppConfig {
+        $config = $c->get('config');
+        /** @var array<string, mixed> $settings */
+        $settings = $config->get('notifications.whatsapp', []);
+        $whatsapp = new WhatsAppConfig($settings, $config->string('app.env'));
+        $whatsapp->validate();
+
+        return $whatsapp;
+    },
+
+    'whatsapp.gateway' => static function (Container $c): WhatsAppGateway {
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+        if ($whatsapp->gateway() === 'meta') {
+            return new MetaWhatsAppGateway(
+                $c->get('http.client'),
+                $whatsapp->string('phone_number_id'),
+                $whatsapp->string('waba_id'),
+                $whatsapp->string('token'),
+                $whatsapp->string('graph_version'),
+            );
+        }
+        if ($whatsapp->gateway() !== 'log') {
+            throw new RuntimeException('WhatsApp is off (WHATSAPP_GATEWAY=off).');
+        }
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new LogWhatsAppGateway($c->get('config')->string('notifications.log_file'), $clock);
+    },
+
+    'whatsapp.preferences' => static function (Container $c): WhatsAppPreferences {
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+
+        return new WhatsAppPreferences(static function () use ($c): PDO {
+            $db = $c->get('db');
+            assert($db instanceof PDO);
+
+            return $db;
+        }, $c->get('lookups'), $whatsapp->int('unreachable_after', 3), $whatsapp->int('unreachable_for', 2592000));
+    },
+
+    'whatsapp.routing' => static function (Container $c): WhatsAppRouting {
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+
+        return new WhatsAppRouting(
+            $c->get('notifications.policy'),
+            $c->get('notifications.templates'),
+            $c->get('whatsapp.preferences'),
+            $c->get('notifications.repository'),
+            $c->get('config')->string('app.url'),
+            $whatsapp->languages(),
+        );
+    },
+
+    'whatsapp.fallback' => static function (Container $c): WhatsAppFallback {
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new WhatsAppFallback(
+            $c->get('notifications.repository'),
+            $c->get('notifications.policy'),
+            $c->get('whatsapp.preferences'),
+            $c->get('notifications.quiet_hours'),
+            $c->get('queue'),
+            $clock,
+        );
+    },
+
+    'controller.whatsapp_webhook' => static function (Container $c): WhatsAppWebhookController {
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+        if (!$whatsapp->enabled()) {
+            throw \App\Core\Http\HttpException::notFound();
+        }
+        $clock = $c->get('clock');
+        assert($clock instanceof Clock);
+
+        return new WhatsAppWebhookController(
+            $c->get('notifications.repository'),
+            $c->get('whatsapp.fallback'),
+            $c->get('whatsapp.preferences'),
+            $clock,
+            $whatsapp->string('app_secret'),
+            $whatsapp->string('verify_token'),
+            $whatsapp->string('phone_number_id'),
         );
     },
 
@@ -568,13 +686,22 @@ return [
         $clock = $c->get('clock');
         assert($clock instanceof Clock);
 
+        $whatsapp = $c->get('whatsapp.config');
+        assert($whatsapp instanceof WhatsAppConfig);
+        $channels = ['sms' => new SmsChannel($c->get('sms.gateway'))];
+        if ($whatsapp->enabled()) {
+            $channels['whatsapp'] = new WhatsAppChannel($c->get('whatsapp.gateway'));
+        }
+
         return new SendNotificationJob(
             $c->get('notifications.repository'),
             $c->get('notifications.policy'),
-            ['sms' => new SmsChannel($c->get('sms.gateway'))],
+            $channels,
             $c->get('secretbox'),
             $clock,
             $c->get('config')->int('queue.jobs.notification.send.max_attempts', 5),
+            $whatsapp->enabled() ? $c->get('whatsapp.fallback') : null,
+            $whatsapp->int('fallback_after', 900),
         );
     },
 
@@ -613,7 +740,7 @@ return [
     // ---- Storage and uploads (design §7) -------------------------------------------------
 
     // Every driver stays reachable: each file remembers the driver it was written to.
-    // S3 is not built yet: STORAGE_DRIVER=s3 is refused when storage is first used.
+    // R2 joins when it is configured (or chosen; then a missing value fails here, at first use).
     'storage.manager' => static function (Container $c): StorageManager {
         $config = $c->get('config');
         $clock = $c->get('clock');
@@ -629,12 +756,34 @@ return [
                 return $db;
             }, $clock),
         ];
+        $r2 = $c->get('storage.r2.config');
+        assert($r2 instanceof R2Config);
+        if ($default === 'r2' || $r2->configured()) {
+            $r2->validate();
+            $factories['r2'] = static fn (): Storage => new R2Storage(
+                new CurlHttpClient(5, $config->int('storage.r2.timeout', 60)),
+                new SigV4($r2->string('access_key_id'), $r2->string('secret_access_key')),
+                $clock,
+                $r2->string('account_id'),
+                $r2->string('bucket'),
+                $r2->string('incoming_bucket'),
+                $r2->string('public_url'),
+            );
+        }
         // Default first, so /files/{key} looks there first.
         if (isset($factories[$default])) {
             $factories = [$default => $factories[$default]] + $factories;
         }
 
         return new StorageManager($factories, $default);
+    },
+
+    'storage.r2.config' => static function (Container $c): R2Config {
+        $config = $c->get('config');
+        /** @var array<string, mixed> $settings */
+        $settings = $config->get('storage.r2', []);
+
+        return new R2Config($settings, $config->string('app.env'));
     },
 
     'storage' => static function (Container $c): Storage {
@@ -673,6 +822,9 @@ return [
         $clock = $c->get('clock');
         assert($clock instanceof Clock);
 
+        /** @var list<string> $mimes */
+        $mimes = $config->get('storage.upload.mimes', ['image/jpeg', 'image/png', 'image/webp']);
+
         return new UploadService(
             $c->get('uploads.repository'),
             $c->get('storage.manager'),
@@ -683,6 +835,8 @@ return [
             $clock,
             $config->int('storage.upload.ttl', 300),
             $config->int('storage.upload.max_open', 20),
+            $config->int('storage.upload.max_bytes', 8388608),
+            $mimes,
         );
     },
 
@@ -767,12 +921,19 @@ return [
         $config = $c->get('config');
         $tileUrl = $config->string('app.map.tile_url');
         $host = parse_url(str_replace('{s}.', '', $tileUrl), PHP_URL_HOST);
+        // R2: photos load from R2_PUBLIC_URL; with STORAGE_DRIVER=r2 the browser also PUTs to the R2 API.
+        $r2 = $c->get('storage.r2.config');
+        assert($r2 instanceof R2Config);
+        $imgHosts = $r2->configured() && $r2->publicOrigin() !== '' ? [$r2->publicOrigin()] : [];
+        $connectHosts = $config->string('storage.driver') === 'r2' && $r2->configured() ? ['https://' . $r2->apiHost()] : [];
 
         return new SecurityHeaders(
             str_starts_with($config->string('app.url'), 'https://'),
             is_string($host) ? $host : '',
             $config->string('security.turnstile.site_key') !== '',
             $config->string('app.env') !== 'production',
+            $imgHosts,
+            $connectHosts,
         );
     },
 
@@ -855,6 +1016,8 @@ return [
             (int) ($loginCode['lockout'] ?? 1800),
             (int) ($session['idle_timeout_staff'] ?? 1800),
             (int) ($session['idle_timeout_caretaker'] ?? 604800),
+            (int) ($session['max_age_staff'] ?? 43200),
+            (int) ($session['max_age_caretaker'] ?? 2592000),
         );
     },
 

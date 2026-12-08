@@ -27,6 +27,13 @@ final class BootTest extends TestCase
         return $this->kernel->handle(new Request($method, $path));
     }
 
+    public function testWhatsAppWebhookIsNotFoundWhileTheChannelIsOff(): void
+    {
+        // WHATSAPP_GATEWAY defaults to off: the hook must not exist, and a POST is not a CSRF error.
+        self::assertSame(404, $this->get('/hooks/whatsapp?hub_mode=subscribe')->status());
+        self::assertSame(404, $this->get('/hooks/whatsapp', 'POST')->status());
+    }
+
     public function testHealthEndpoint(): void
     {
         $response = $this->get('/health');

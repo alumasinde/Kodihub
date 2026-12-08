@@ -100,15 +100,72 @@ final class ListingService
     }
 
     /**
+     * Same fields as the post form except the building — a unit can't move buildings.
+     * Status rules (design §8): editing a 'rejected' listing resubmits it to the
+     * queue; a probation caretaker's edit of a live listing goes back to review so
+     * approved content can't be swapped for something else; fraud flags pull a live
+     * listing down the same way they hold a new post. Everything else stays put.
+     */
+    public function update(User $actor, Listing $listing, Building $building, ListingData $data, AuditActor $auditActor): Listing
+    {
+        $this->assertCanList($actor, $building);
+        $now = $this->clock->now();
+        $trusted = $actor->hasPermission('listing.verify') || $actor->trustScore >= self::TRUSTED_SCORE;
+
+        return $this->listings->transaction(function () use ($actor, $listing, $building, $data, $now, $trusted, $auditActor): Listing {
+            $before = $listing->auditState();
+            $categoryId = $this->lookups->id(LookupTable::PROPERTY_CATEGORIES, $data->categoryCode);
+            $fresh = $this->listings->update($listing, $categoryId, $data, $actor->id, $now);
+
+            $removed = $this->listings->removePhotos($fresh->id, $data->removePhotoIds);
+            $phashes = $this->attachPhotos($fresh->id, $actor->id, $data->photoIds, $now, count($fresh->photoKeys) - $removed);
+
+            // Same checks as create: the edited unit may now be a clone of another
+            // account's listing, and the new photos may be reused.
+            $flags = [];
+            if (($dup = $this->duplicates->duplicate($building->id, $categoryId, $data->rent, $data->floor, $actor->id)) !== null) {
+                $flags[] = ['duplicate', 'Matches ' . $dup];
+            }
+            if (($reuse = $this->duplicates->photoReuse($phashes, $actor->id)) !== null) {
+                $flags[] = ['photo_reuse', 'Same photo as ' . $reuse];
+            }
+            foreach ($flags as [$code, $detail]) {
+                $this->duplicates->flag($fresh->id, $code, $detail, $now);
+            }
+
+            $status = $fresh->statusCode;
+            $toReview = $status === 'rejected'
+                || ($status === 'active' && (!$trusted || $flags !== []));
+            if ($toReview) {
+                $this->listings->setStatus($fresh->id, 'pending_review', $actor->id, $now);
+            }
+            $fresh = $this->listings->findByPublicId($fresh->publicId) ?? $fresh;
+
+            $diff = AuditLogger::diff($before, $fresh->auditState());
+            if ($diff !== []) {
+                $this->audit->record('listing.updated', 'listing', $fresh->publicId, $diff, $auditActor);
+            }
+            if ($flags !== []) {
+                $this->audit->record('listing.flagged', 'listing', $fresh->publicId, [
+                    'flags' => array_column($flags, 0),
+                ], $auditActor);
+            }
+
+            return $fresh;
+        });
+    }
+
+    /**
      * Ready uploads from photos[] — must belong to the actor and be unattached.
      *
      * @param list<string> $photoIds
+     * @param int          $sortBase Photos already on the unit (edit appends after them).
      * @return list<string> The attached photos' perceptual hashes (for the reuse check).
      */
-    public function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now): array
+    public function attachPhotos(int $listingId, int $actorId, array $photoIds, \DateTimeImmutable $now, int $sortBase = 0): array
     {
         $phashes = [];
-        $sort = 0;
+        $sort = $sortBase;
         foreach ($photoIds as $publicId) {
             $upload = $this->uploads->find($publicId);
             if ($upload === null || $upload->userId !== $actorId || $upload->status !== 'ready' || $upload->resultKey === null) {

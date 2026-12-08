@@ -139,6 +139,18 @@ final class WorkspaceDatabaseTest extends DatabaseTestCase
         $other = $this->unit($this->caretaker());
         $send = $this->browser($owner);
 
+        // Listings: the unit off the map is under "Needs you" with both buttons; a live one is not.
+        $live = $this->unit($owner);
+        $needs = $send('GET', '/my/listings', [], true, ['show' => 'action']);
+        self::assertSame(200, $needs->status());
+        self::assertStringContainsString('/my/listings/' . $off->publicId . '/confirm', $needs->body());
+        self::assertStringNotContainsString($live->publicId, $needs->body());
+        $all = $send('GET', '/my/listings')->body();
+        self::assertStringNotContainsString('/my/listings/' . $live->publicId . '/confirm', $all, 'no reminder for a fresh unit');
+        self::assertStringContainsString('/my/listings/' . $live->publicId . '/taken', $all);
+        self::assertSame(200, $send('GET', '/my/listings', [], true, ['show' => 'nonsense'])->status());
+        self::assertStringContainsString('2 open units', $send('GET', '/my/buildings')->body());
+
         $home = $send('GET', '/my');
         self::assertSame(200, $home->status());
         self::assertSame('no-store', $home->headers()['Cache-Control'] ?? null);
@@ -215,7 +227,7 @@ final class WorkspaceDatabaseTest extends DatabaseTestCase
      * A browser signed in as $user. POSTs carry the CSRF token from the last
      * page it rendered unless $withToken is false.
      *
-     * @return \Closure(string, string, array<string, string>=, bool=): Response
+     * @return \Closure(string, string, array<string, string>=, bool=, array<string, string>=): Response
      */
     private function browser(User $user): \Closure
     {
@@ -225,18 +237,18 @@ final class WorkspaceDatabaseTest extends DatabaseTestCase
         $session = new Session($store, $store->newId(), [], 604800, false);
         $session->set('user_id', $user->id);
         $session->save();
-        $this->sessions->create($session->id(), $user->id, 'test-ip', 'test-ua', $this->clock->now()->modify('+7 days'), $this->clock->now());
+        $this->sessions->create($session->id(), $user->id, 'test-ip', $kernel->container()->get('hasher')->keyed('ua|'), $this->clock->now()->modify('+7 days'), $this->clock->now());
         $this->fxSessionIds[] = $session->id();
 
         $cookies = ['KH_SID' => $session->id()];
         $server = ['REMOTE_ADDR' => '10.' . random_int(0, 255) . '.' . random_int(0, 255) . '.' . random_int(1, 254)];
         $token = '';
 
-        return static function (string $method, string $path, array $body = [], bool $withToken = true) use ($kernel, $cookies, $server, &$token): Response {
+        return static function (string $method, string $path, array $body = [], bool $withToken = true, array $query = []) use ($kernel, $cookies, $server, &$token): Response {
             if ($method === 'POST' && $withToken) {
                 $body += ['_token' => $token];
             }
-            $response = $kernel->handle(new Request($method, $path, [], $body, [], $cookies, $server));
+            $response = $kernel->handle(new Request($method, $path, $query, $body, [], $cookies, $server));
             if (preg_match('/name="_token" value="([^"]+)"/', $response->body(), $t) === 1) {
                 $token = $t[1];
             }

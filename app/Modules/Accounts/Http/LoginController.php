@@ -19,12 +19,19 @@ use App\Shared\Support\Phone;
 use Twig\Environment;
 
 /**
+ * Caretakers and field agents (phone):
  * GET  /login          phone form (Turnstile + honeypot + min fill time)
  * POST /login/code     sends the SMS code
- * GET  /login/password staff: email + password form (alternative to the SMS code)
- * POST /login/password checks it; continues to /login/totp
  * GET  /login/verify   code form
- * POST /login/verify   checks the code; staff continue to /login/totp
+ * POST /login/verify   checks the code; field agents continue to /login/totp
+ * POST /login/resend   a fresh code to the number already in the session
+ *
+ * Office staff (email; never by phone):
+ * GET  /login/password      email + password form
+ * POST /login/password      checks it; continues to /login/totp
+ * GET  /staff/setup/{token} one-time link from `staff:create` / `staff:reset`
+ * POST /staff/setup/{token} sets the password; continues to /login/totp
+ *
  * GET  /login/totp     authenticator challenge (or first-time enrollment)
  * POST /login/totp     TOTP confirm → signed in
  * POST /logout
@@ -33,6 +40,9 @@ final class LoginController
 {
     /** Anti-spam: minimum seconds between rendering and submitting the phone form. */
     private const MIN_FILL_SECONDS = 2;
+
+    /** "Send a new code" unlocks this long after the last send (matches the per-phone rate limit). */
+    private const RESEND_AFTER = 60;
 
     public function __construct(
         private readonly Environment $view,
@@ -91,8 +101,31 @@ final class LoginController
 
         $session->set('login_phone', $phone->e164());
         $session->set('login_next', $next);
+        $session->set('login_sent_at', $this->clock->now()->getTimestamp());
 
         return Response::redirect('/login/verify');
+    }
+
+    /**
+     * "Send a new code" on the code page: only to the number this browser already
+     * passed the anti-bot check for, and inside the same per-phone limits.
+     *
+     * @param array<string, string> $vars
+     */
+    public function resend(Request $request, array $vars): Response
+    {
+        $phone = $this->pendingPhone($request);
+        if ($phone === null) {
+            return Response::redirect('/login');
+        }
+        try {
+            $this->auth->requestCode($phone, $request);
+        } catch (AuthError $e) {
+            return $this->verifyPage($request, $phone, $e->getMessage(), 429);
+        }
+        $this->session($request)->set('login_sent_at', $this->clock->now()->getTimestamp());
+
+        return Response::redirect('/login/verify?sent=1');
     }
 
     /** @param array<string, string> $vars */
@@ -134,16 +167,35 @@ final class LoginController
             return $fail($e->getMessage());
         }
 
-        // Same second step as the SMS route: no session until TOTP passes.
-        $session = $this->session($request);
-        $session->set('login_next', $next);
-        $session->set('login_method', 'password');
-        $session->set('totp_user_id', $user->id);
-        if (!$user->totpEnrolled) {
-            $session->set('totp_enroll_secret', Totp::generateSecret());
+        // Second step: no session until the authenticator code passes.
+        $this->session($request)->set('login_next', $next);
+
+        return $this->toTotp($request, $user, 'password');
+    }
+
+    /** @param array<string, string> $vars */
+    public function setupForm(Request $request, array $vars): Response
+    {
+        $user = $this->auth->setupLinkUser($vars['token'] ?? '');
+
+        return $this->setupPage($request, $user, $vars['token'] ?? '', null, $user === null ? 410 : 200);
+    }
+
+    /** @param array<string, string> $vars */
+    public function setup(Request $request, array $vars): Response
+    {
+        $token = $vars['token'] ?? '';
+        $password = $request->body['password'] ?? '';
+        $confirm = $request->body['password_confirm'] ?? '';
+        try {
+            $user = $this->auth->completeSetup($token, is_string($password) ? $password : '', is_string($confirm) ? $confirm : '', $request);
+        } catch (AuthError $e) {
+            $user = $this->auth->setupLinkUser($token);
+
+            return $this->setupPage($request, $user, $token, $e->getMessage(), $user === null ? 410 : 422);
         }
 
-        return Response::redirect('/login/totp');
+        return $this->toTotp($request, $user, 'setup_link');
     }
 
     /** @param array<string, string> $vars */
@@ -154,10 +206,7 @@ final class LoginController
             return Response::redirect('/login');
         }
 
-        return $this->page('pages/verify.twig', $request, [
-            'phone' => $phone->national(),
-            'new_user' => $this->users->findByPhone($phone) === null,
-        ]);
+        return $this->verifyPage($request, $phone, null, 200, $request->input('sent') === '1');
     }
 
     /** @param array<string, string> $vars */
@@ -168,14 +217,10 @@ final class LoginController
             return Response::redirect('/login');
         }
 
-        $newUser = $this->users->findByPhone($phone) === null;
-        $fail = fn (string $error): Response => $this->page('pages/verify.twig', $request, [
-            'error' => $error,
-            'phone' => $phone->national(),
-            'new_user' => $newUser,
-        ], 422);
+        $fail = fn (string $error): Response => $this->verifyPage($request, $phone, $error, 422);
 
-        $code = trim((string) $request->input('code', ''));
+        // People paste "123 456" or "123-456" from the SMS: spaces and dashes are not part of the code.
+        $code = (string) preg_replace('/[\s-]+/u', '', (string) $request->input('code', ''));
         if (preg_match('/^\d{6}$/', $code) !== 1) {
             return $fail('The code is the 6 digits in the SMS.');
         }
@@ -193,14 +238,8 @@ final class LoginController
         }
 
         if ($user->isStaff()) {
-            // Second factor: staff can't be signed in until TOTP passes.
-            $this->session($request)->set('login_method', 'sms');
-            $this->session($request)->set('totp_user_id', $user->id);
-            if (!$user->totpEnrolled) {
-                $this->session($request)->set('totp_enroll_secret', Totp::generateSecret());
-            }
-
-            return Response::redirect('/login/totp');
+            // Field agents: no session until the authenticator code passes too.
+            return $this->toTotp($request, $user, 'sms');
         }
 
         $this->auth->login($user, $this->session($request), $request);
@@ -245,7 +284,8 @@ final class LoginController
             return $this->totpPage($request, $user, $e->getMessage(), 422);
         }
 
-        $method = $session->get('login_method') === 'password' ? 'password' : 'sms';
+        $method = $session->get('login_method');
+        $method = in_array($method, ['password', 'setup_link'], true) ? $method : 'sms';
         $session->remove('totp_user_id');
         $session->remove('totp_enroll_secret');
         $session->remove('login_method');
@@ -272,10 +312,48 @@ final class LoginController
                 return Response::redirect('/login');
             }
             $params['secret'] = $secret;
-            $params['uri'] = Totp::provisioningUri($secret, $user->phone->e164(), $this->appName);
+            $params['uri'] = Totp::provisioningUri($secret, $user->email ?? $user->phone->e164(), $this->appName);
         }
 
         return $this->page('pages/totp.twig', $request, $params, $status);
+    }
+
+    /** The step after a first factor: TOTP challenge, or enrollment on first sign-in. */
+    private function toTotp(Request $request, User $user, string $method): Response
+    {
+        $session = $this->session($request);
+        $session->set('login_method', $method);
+        $session->set('totp_user_id', $user->id);
+        if ($user->totpEnrolled) {
+            $session->remove('totp_enroll_secret');
+        } else {
+            $session->set('totp_enroll_secret', Totp::generateSecret());
+        }
+
+        return Response::redirect('/login/totp');
+    }
+
+    private function verifyPage(Request $request, Phone $phone, ?string $error, int $status, bool $sent = false): Response
+    {
+        $sentAt = $this->session($request)->get('login_sent_at');
+        $wait = is_int($sentAt) ? max(0, self::RESEND_AFTER - ($this->clock->now()->getTimestamp() - $sentAt)) : 0;
+
+        return $this->page('pages/verify.twig', $request, [
+            'error' => $error,
+            'sent' => $sent,
+            'phone' => $phone->national(),
+            'new_user' => $this->users->findByPhone($phone) === null,
+            'resend_in' => $wait,
+        ], $status);
+    }
+
+    private function setupPage(Request $request, ?User $user, string $token, ?string $error, int $status): Response
+    {
+        return $this->page('pages/staff-setup.twig', $request, [
+            'account' => $user,
+            'token' => $user === null ? null : $token,
+            'error' => $error,
+        ], $status)->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     /** @param array<string, mixed> $params */
@@ -332,6 +410,7 @@ final class LoginController
         $next = $session->get('login_next');
         $session->remove('login_next');
         $session->remove('login_phone');
+        $session->remove('login_sent_at');
 
         $safe = is_string($next) && str_starts_with($next, '/') && !str_starts_with($next, '//') && !str_contains($next, '\\');
 

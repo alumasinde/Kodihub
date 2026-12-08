@@ -138,7 +138,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
 
         for ($i = 0; $i < 5; $i++) {
             try {
-                $auth->verify($phone, '000000', $this->request());
+                $auth->verify($phone, '000000', $this->request(), 'Ann', 'Wambui');
                 self::fail("attempt {$i} should fail");
             } catch (AuthError $e) {
                 self::assertSame(AuthError::badCode()->getMessage(), $e->getMessage());
@@ -147,7 +147,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
 
         // The 5th failure locks: correct code, new code requests — all refused.
         $this->expectExceptionObject(AuthError::locked());
-        $auth->verify($phone, '654321', $this->request());
+        $auth->verify($phone, '654321', $this->request(), 'Ann', 'Wambui');
     }
 
     public function testLockedPhoneCannotRequestNewCode(): void
@@ -158,7 +158,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
 
         for ($i = 0; $i < 5; $i++) {
             try {
-                $auth->verify($phone, '999999', $this->request());
+                $auth->verify($phone, '999999', $this->request(), 'Ann', 'Wambui');
             } catch (AuthError) {
             }
         }
@@ -175,7 +175,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
 
         for ($i = 0; $i < 5; $i++) {
             try {
-                $auth->verify($phone, '999999', $this->request());
+                $auth->verify($phone, '999999', $this->request(), 'Ann', 'Wambui');
             } catch (AuthError) {
             }
         }
@@ -190,7 +190,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
         $this->seedCode($phone, '654321', $this->clock->now()->modify('-1 seconds'));
 
         $this->expectExceptionObject(AuthError::expired());
-        $this->service()->verify($phone, '654321', $this->request());
+        $this->service()->verify($phone, '654321', $this->request(), 'Ann', 'Wambui');
     }
 
     public function testLoginCreatesSessionRowAndSignsOutOthers(): void
@@ -224,7 +224,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
         $this->seedCode($phone, '778899');
         $auth = $this->service();
         $user = $auth->verify($phone, '778899', $this->request(), 'Njeri', 'Kamau');
-        $this->users->setRoles($user->id, 'moderator');
+        $this->users->setRoles($user->id, 'field_agent');
         $user = $this->users->find($user->id);
         self::assertNotNull($user);
         self::assertTrue($user->isStaff());
@@ -246,8 +246,85 @@ final class AccountsDatabaseTest extends DatabaseTestCase
             self::fail('bad totp should throw');
         } catch (AuthError) {
         }
-        $auth->verifyTotp($user, Totp::code($secret, $this->clock->now()->getTimestamp()), $this->request());
+        // The enrollment code's step is spent: sign-in takes the next one (codes are single-use).
+        $auth->verifyTotp($user, Totp::code($secret, $this->clock->now()->getTimestamp() + 30), $this->request());
         self::assertNotNull($this->users->totpSecret($user->id));
+    }
+
+    public function testAFreshCodeDoesNotGiveFreshGuesses(): void
+    {
+        $phone = $this->phone();
+        $auth = $this->service();
+        $this->seedCode($phone, '111111');
+        for ($i = 0; $i < 4; $i++) {
+            try {
+                $auth->verify($phone, '000000', $this->request(), 'Ann', 'Wambui');
+            } catch (AuthError) {
+            }
+        }
+        // A new code a minute later: the four wrong tries still count for the phone.
+        $this->clock->set($this->clock->now()->modify('+61 seconds'));
+        $this->seedCode($phone, '222222');
+        try {
+            $auth->verify($phone, '000000', $this->request(), 'Ann', 'Wambui');
+            self::fail('fifth wrong try');
+        } catch (AuthError) {
+        }
+        $this->expectExceptionObject(AuthError::locked());
+        $auth->verify($phone, '222222', $this->request(), 'Ann', 'Wambui');
+    }
+
+    public function testACodeWorksOnce(): void
+    {
+        $phone = $this->phone();
+        $this->seedCode($phone, '424242');
+        $auth = $this->service();
+        $auth->verify($phone, '424242', $this->request(), 'Ann', 'Wambui');
+
+        $this->expectExceptionObject(AuthError::badCode());
+        $auth->verify($phone, '424242', $this->request());
+    }
+
+    public function testSendsAreCappedPerPhone(): void
+    {
+        $phone = $this->phone();
+        $auth = $this->service();
+        $auth->requestCode($phone, $this->request());
+        try {
+            $auth->requestCode($phone, $this->request());
+            self::fail('one a minute');
+        } catch (AuthError $e) {
+            self::assertSame(AuthError::tooManySends()->getMessage(), $e->getMessage());
+        }
+        for ($i = 0; $i < AuthService::SENDS_PER_HOUR - 1; $i++) {
+            $this->clock->set($this->clock->now()->modify('+61 seconds'));
+            $auth->requestCode($phone, $this->request());
+        }
+        $this->clock->set($this->clock->now()->modify('+61 seconds'));
+        $this->expectExceptionObject(AuthError::tooManySends());
+        $auth->requestCode($phone, $this->request());
+    }
+
+    public function testOfficeStaffNeverSignInByPhone(): void
+    {
+        $phone = $this->phone();
+        $this->seedCode($phone, '313131');
+        $auth = $this->service();
+        $user = $auth->verify($phone, '313131', $this->request(), 'Wanjiru', 'Admin');
+        $this->users->setRoles($user->id, 'admin');
+
+        // Asking for a code looks the same, but no SMS goes out.
+        $sms = fn (): int => (int) self::scalar($this->db(), "SELECT COUNT(*) FROM notifications WHERE phone_e164 = ? AND template_code = 'login_code'", [$phone->e164()]);
+        $before = $sms();
+        $this->clock->set($this->clock->now()->modify('+61 seconds'));
+        $auth->requestCode($phone, $this->request());
+        self::assertSame($before, $sms(), 'no login code for an office staff number');
+
+        // Even the right code (were it known) does not sign them in.
+        $this->clock->set($this->clock->now()->modify('+61 seconds'));
+        $this->seedCode($phone, '515151');
+        $this->expectExceptionObject(AuthError::badCode());
+        $auth->verify($phone, '515151', $this->request());
     }
 
     public function testSuspendedUserCannotVerify(): void
@@ -260,7 +337,7 @@ final class AccountsDatabaseTest extends DatabaseTestCase
         $this->users->suspend($user->id, null, $this->clock->now());
 
         $this->seedCode($phone, '990011');
-        $this->expectExceptionObject(AuthError::locked());
+        $this->expectExceptionObject(AuthError::suspended());
         $auth->verify($phone, '990011', $this->request());
     }
 

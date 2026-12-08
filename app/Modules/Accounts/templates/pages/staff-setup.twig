@@ -1,0 +1,41 @@
+{% extends 'base.twig' %}
+{% block title %}Set your password · {{ app.name }}{% endblock %}
+
+{% block meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+
+{# The one-time link printed by `staff:create` / `staff:reset` (design §7).
+   It sets a password only; the authenticator step follows, then the account is signed in. #}
+{% block body %}
+<main class="page u-page-sm">
+    {% if account %}
+        <h1>Set your password</h1>
+        <p class="muted">Hello {{ account.firstName }}. You will sign in to {{ app.name }} with
+            <strong>{{ account.email }}</strong> and this password, then a code from your authenticator app.</p>
+
+        {% if error %}
+            {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
+        {% endif %}
+
+        <form method="post" action="/staff/setup/{{ token }}">
+            {{ csrf_field() }}
+            {# Lets password managers save the pair under the right account. #}
+            <input type="email" name="username" value="{{ account.email }}" autocomplete="username" hidden readonly>
+            <div class="field">
+                <label for="password">New password</label>
+                <input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required autofocus>
+                <small class="muted">At least 12 characters. A short sentence works well; avoid your name, email or phone.</small>
+            </div>
+            <div class="field">
+                <label for="password_confirm">Type it again</label>
+                <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+            </div>
+            <button class="btn" type="submit">Save and continue</button>
+        </form>
+        <p class="muted u-mt-4">This link works once and expires 48 hours after it was made.</p>
+    {% else %}
+        <h1>Link expired</h1>
+        {% include 'components/toast.twig' with { tone: 'warn', message: error ?: 'This setup link has expired or was already used. Ask an admin for a new one.' } only %}
+        <p class="muted">Already set your password? <a href="/login/password">Sign in</a>.</p>
+    {% endif %}
+</main>
+{% endblock %}

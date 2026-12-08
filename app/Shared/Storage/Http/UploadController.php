@@ -13,8 +13,9 @@ use App\Shared\Storage\Uploads\UploadService;
 
 /**
  * JSON endpoints behind upload.js:
- *   POST /uploads/sign            -> 201 {id, upload: {method, url, field}, max_bytes, accept, expires_at}
- *   POST /uploads/{id}/file       -> 200 {id, status: uploaded}      (multipart, field "file")
+ *   POST /uploads/sign  size=&type= -> 201 {id, upload: {method, url, headers, field?, direct}, max_bytes, accept, expires_at}
+ *   PUT  {presigned R2 URL}       (R2 only: the browser sends the raw file there, nothing else)
+ *   POST /uploads/{id}/file       -> 200 {id, status: uploaded}      (local/MySQL: multipart, field "file")
  *   POST /uploads/complete  id=…  -> 202 {id, status: processing}
  *   GET  /uploads/{id}            -> 200 {id, status, url, thumb_url, width, height, error}
  * All POSTs need the CSRF token (X-Csrf-Token header works for multipart).
@@ -33,13 +34,17 @@ final class UploadController
     public function sign(Request $request, array $vars): Response
     {
         return $this->run(function () use ($request): Response {
-            $upload = $this->uploads->sign($this->owner($request));
+            $size = $request->input('size');
+            $type = $request->input('type');
+            $bytes = is_string($size) && preg_match('/^\d{1,10}$/', $size) === 1 ? (int) $size : null;
+            $mime = is_string($type) && $type !== '' ? strtolower(substr($type, 0, 60)) : null;
+            $upload = $this->uploads->sign($this->owner($request), $bytes, $mime);
 
             return Response::json([
                 'id' => $upload->publicId,
                 'status' => $upload->status,
                 'expires_at' => $upload->expiresAt->format(DATE_ATOM),
-                'upload' => ['method' => 'POST', 'url' => '/uploads/' . $upload->publicId . '/file', 'field' => 'file'],
+                'upload' => $this->uploads->target($upload),
                 'max_bytes' => $this->maxBytes,
                 'accept' => $this->accept,
             ], 201);

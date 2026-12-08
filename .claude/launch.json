@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "kodihub",
+      "runtimeExecutable": "php",
+      "runtimeArgs": ["-S", "127.0.0.1:8099", "-t", "public", "public/index.php"],
+      "port": 8099
+    }
+  ]
+}

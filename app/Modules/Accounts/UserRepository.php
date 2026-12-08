@@ -208,6 +208,60 @@ final class UserRepository
         ]);
     }
 
+    /** Removes the authenticator: the next password sign-in enrolls a new one. */
+    public function clearTotpSecret(int $userId, DateTimeImmutable $now): void
+    {
+        $this->db()->prepare('UPDATE users SET totp_secret_enc = NULL, totp_last_step = NULL, updated_at = :now WHERE id = :id')
+            ->execute(['now' => Time::toDb($now), 'id' => $userId]);
+    }
+
+    /**
+     * Records an accepted authenticator step, only if it is newer than the last
+     * one. One atomic UPDATE, so two requests racing with the same code cannot both win.
+     */
+    public function claimTotpStep(int $userId, int $step): bool
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE users SET totp_last_step = :step WHERE id = :id AND (totp_last_step IS NULL OR totp_last_step < :step2)'
+        );
+        $stmt->execute(['step' => $step, 'step2' => $step, 'id' => $userId]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /** Stores the keyed hash of a one-time password setup link (replacing any older link). */
+    public function setPasswordSetup(int $userId, string $tokenHash, DateTimeImmutable $expiresAt): void
+    {
+        $this->db()->prepare('UPDATE users SET password_setup_hash = :hash, password_setup_expires_at = :expires WHERE id = :id')
+            ->execute(['hash' => $tokenHash, 'expires' => Time::toDb($expiresAt), 'id' => $userId]);
+    }
+
+    /**
+     * The account a setup link belongs to, locked FOR UPDATE inside the caller's
+     * transaction so a link is used once even when two tabs submit together.
+     *
+     * @return array{user_id: int, expires_at: string}|null
+     */
+    public function passwordSetupFor(string $tokenHash, bool $lock = false): ?array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT id, password_setup_expires_at FROM users
+             WHERE password_setup_hash = :hash AND deleted_at IS NULL' . ($lock ? ' FOR UPDATE' : '')
+        );
+        $stmt->execute(['hash' => $tokenHash]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) && $row['password_setup_expires_at'] !== null
+            ? ['user_id' => (int) $row['id'], 'expires_at' => (string) $row['password_setup_expires_at']]
+            : null;
+    }
+
+    public function clearPasswordSetup(int $userId): void
+    {
+        $this->db()->prepare('UPDATE users SET password_setup_hash = NULL, password_setup_expires_at = NULL WHERE id = :id')
+            ->execute(['id' => $userId]);
+    }
+
     /** @return string|null The sealed TOTP secret, or null when not enrolled. */
     public function totpSecret(int $userId): ?string
     {

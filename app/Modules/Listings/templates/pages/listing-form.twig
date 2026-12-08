@@ -1,12 +1,27 @@
 {% extends 'app.twig' %}
 
-{% block title %}Post a vacancy · {{ app.name }}{% endblock %}
+{% block title %}{{ listing is defined ? 'Edit listing' : 'Post a vacancy' }} · {{ app.name }}{% endblock %}
 
 {% block content %}
 <main class="page u-page-md">
-    <h2>{% include 'components/icon.twig' with { name: 'home' } only %} Post a vacancy</h2>
+    <h1>{{ listing is defined ? 'Edit ' ~ listing.categoryLabel ~ ' · ' ~ listing.buildingName : 'Post a vacancy' }}</h1>
 
-    {% if buildings is empty %}
+    {% if saved|default(false) %}
+        {% include 'components/toast.twig' with { tone: 'ok', message: 'Listing saved.' } only %}
+    {% endif %}
+    {% if will_review|default(false) %}
+        <div class="card u-pad" role="alert">
+            {% include 'components/icon.twig' with { name: 'triangle-alert' } only %}
+            Saving takes this listing off the map until a moderator approves the change.
+        </div>
+    {% elseif listing is defined and listing.statusCode == 'rejected' %}
+        <div class="card u-pad" role="alert">
+            {% include 'components/icon.twig' with { name: 'clock' } only %}
+            Fix it and save — it goes back to the review queue.
+        </div>
+    {% endif %}
+
+    {% if buildings is defined and buildings is empty %}
         <div class="card u-pad-lg u-center">
             <h3 class="card__title">Add a building first</h3>
             <p class="muted">Listings attach to a building, pin your building once, then post units in it.</p>
@@ -14,19 +29,24 @@
         </div>
     {% else %}
         <div class="card u-pad-lg">
-            <form method="post" action="/my/listings" id="listing-form">
+            <form method="post" action="{{ listing is defined ? '/my/listings/' ~ listing.publicId : '/my/listings' }}" id="listing-form">
                 {{ csrf_field() }}
 
                 <div class="field">
                     <label for="f-building">Building</label>
-                    <select id="f-building" name="building" required>
-                        <option value="">Choose one of your buildings</option>
-                        {% for b in buildings %}
-                            <option value="{{ b.publicId }}"{% if chosen == b.publicId or (buildings|length == 1) %} selected{% endif %}>
-                                {{ b.name }} · {{ b.areaName }}
-                            </option>
-                        {% endfor %}
-                    </select>
+                    {% if listing is defined %}
+                        {# Units can't move buildings — the pin and the leads belong together. #}
+                        <input id="f-building" value="{{ building.name }} · {{ building.areaName }}" disabled>
+                    {% else %}
+                        <select id="f-building" name="building" required>
+                            <option value="">Choose one of your buildings</option>
+                            {% for b in buildings %}
+                                <option value="{{ b.publicId }}"{% if chosen == b.publicId or (buildings|length == 1) %} selected{% endif %}>
+                                    {{ b.name }} · {{ b.areaName }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    {% endif %}
                 </div>
 
                 <div class="field">
@@ -34,7 +54,7 @@
                     <select id="f-category" name="category" required>
                         <option value="">What kind of unit?</option>
                         {% for c in categories %}
-                            <option value="{{ c.code }}">{{ c.label }}</option>
+                            <option value="{{ c.code }}"{% if listing is defined and listing.categoryCode == c.code %} selected{% endif %}>{{ c.label }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -42,44 +62,44 @@
                 <div class="u-row">
                     <div class="field u-grow">
                         <label for="f-rent">Monthly rent (KSh)</label>
-                        <input id="f-rent" name="rent" type="number" inputmode="numeric" min="1000" step="100" required>
+                        <input id="f-rent" name="rent" type="number" inputmode="numeric" min="1000" step="100" value="{{ listing is defined ? listing.rent : '' }}" required>
                     </div>
                     <div class="field">
                         <label for="f-dep">Deposit (months)</label>
-                        <input id="f-dep" name="deposit_months" type="number" inputmode="numeric" min="0" max="6" value="1" required>
+                        <input id="f-dep" name="deposit_months" type="number" inputmode="numeric" min="0" max="6" value="{{ listing is defined ? listing.depositMonths : 1 }}" required>
                     </div>
                 </div>
 
                 <div class="u-row">
                     <div class="field u-grow">
                         <label for="f-water">Water deposit (KSh)</label>
-                        <input id="f-water" name="water_deposit" type="number" inputmode="numeric" min="0" step="100" value="0">
+                        <input id="f-water" name="water_deposit" type="number" inputmode="numeric" min="0" step="100" value="{{ listing is defined ? listing.waterDeposit : 0 }}">
                     </div>
                     <div class="field u-grow">
                         <label for="f-power-dep">Power deposit (KSh)</label>
-                        <input id="f-power-dep" name="power_deposit" type="number" inputmode="numeric" min="0" step="100" value="0">
+                        <input id="f-power-dep" name="power_deposit" type="number" inputmode="numeric" min="0" step="100" value="{{ listing is defined ? listing.powerDeposit : 0 }}">
                     </div>
                 </div>
 
                 <div class="u-row">
                     <div class="field u-grow">
                         <label for="f-agent">Agent fee (KSh) <span class="muted">· 0 for direct deals</span></label>
-                        <input id="f-agent" name="agent_fee" type="number" inputmode="numeric" min="0" step="100" value="0">
+                        <input id="f-agent" name="agent_fee" type="number" inputmode="numeric" min="0" step="100" value="{{ listing is defined ? listing.agentFee : 0 }}">
                     </div>
                     <div class="field u-grow">
                         <label for="f-view">Viewing fee (KSh)</label>
-                        <input id="f-view" name="viewing_fee" type="number" inputmode="numeric" min="0" step="100" value="0">
+                        <input id="f-view" name="viewing_fee" type="number" inputmode="numeric" min="0" step="100" value="{{ listing is defined ? listing.viewingFee : 0 }}">
                     </div>
                 </div>
 
                 <div class="u-row">
                     <div class="field u-grow">
                         <label for="f-floor">Floor <span class="muted">(optional)</span></label>
-                        <input id="f-floor" name="floor" maxlength="20" placeholder="e.g. 2nd, Ground">
+                        <input id="f-floor" name="floor" maxlength="20" value="{{ listing is defined ? (listing.floor ?? '') : '' }}" placeholder="e.g. 2nd, Ground">
                     </div>
                     <div class="field u-grow">
                         <label for="f-frontage">Frontage (m) <span class="muted">· shops only</span></label>
-                        <input id="f-frontage" name="frontage_m" type="number" inputmode="numeric" min="1" max="200" step="0.5">
+                        <input id="f-frontage" name="frontage_m" type="number" inputmode="numeric" min="1" max="200" step="0.5" value="{{ listing is defined ? (listing.frontageM ?? '') : '' }}">
                     </div>
                 </div>
 
@@ -89,18 +109,18 @@
                         <select id="f-power" name="power_type">
                             <option value="">Not specified</option>
                             {% for p in power_types %}
-                                <option value="{{ p.code }}">{{ p.label }}</option>
+                                <option value="{{ p.code }}"{% if listing is defined and listing.powerTypeCode == p.code %} selected{% endif %}>{{ p.label }}</option>
                             {% endfor %}
                         </select>
                     </div>
                     <div class="field check-row">
-                        <label><input type="checkbox" name="has_three_phase" value="1"> Three-phase power</label>
+                        <label><input type="checkbox" name="has_three_phase" value="1"{% if listing is defined and listing.hasThreePhase %} checked{% endif %}> Three-phase power</label>
                     </div>
                 </div>
 
                 <div class="field">
                     <label for="f-desc">Description <span class="muted">· no phone numbers or links</span></label>
-                    <textarea id="f-desc" name="description" rows="3" maxlength="2000"></textarea>
+                    <textarea id="f-desc" name="description" rows="3" maxlength="2000">{{ listing is defined ? (listing.description ?? '') : '' }}</textarea>
                 </div>
 
                 <div class="field">
@@ -110,12 +130,19 @@
                         <button class="btn btn--ghost" type="button" id="photo-add">
                             {% include 'components/icon.twig' with { name: 'image-plus' } only %} Add photos
                         </button>
-                        <div class="photo-list" id="photo-list"></div>
+                        <div class="photo-list" id="photo-list">
+                            {% for p in photos|default([]) %}
+                                <label class="photo-item">
+                                    <div class="photo-item__img"><img src="/files/{{ p.storage_key|replace({'.webp': '_thumb.webp'}) }}" alt=""></div>
+                                    <span class="photo-item__status"><input type="checkbox" name="remove_photos[]" value="{{ p.id }}"> Remove</span>
+                                </label>
+                            {% endfor %}
+                        </div>
                     </div>
                 </div>
 
                 <div class="u-row u-mt-4">
-                    <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Post vacancy</button>
+                    <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} {{ listing is defined ? 'Save changes' : 'Post vacancy' }}</button>
                     <a class="btn btn--ghost" href="/my/listings">Cancel</a>
                 </div>
             </form>

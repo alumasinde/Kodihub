@@ -122,21 +122,22 @@ final class AdminDatabaseTest extends DatabaseTestCase
     {
         $admin = $this->admin();
         $target = $this->caretaker();
-        self::assertFalse($target->hasPermission('listing.moderate'));
+        self::assertFalse($target->hasPermission('building.manage'));
 
-        self::assertSame('saved', $this->service()->setRoles($admin, $target, ['caretaker', 'moderator'], $this->actor));
+        // Field agent is the staff role the back office may grant (office roles come from staff:create).
+        self::assertSame('saved', $this->service()->setRoles($admin, $target, ['caretaker', 'field_agent'], $this->actor));
 
         $fresh = $this->users->find($target->id);
         self::assertNotNull($fresh);
-        self::assertTrue($fresh->hasRole('moderator'));
-        self::assertTrue($fresh->hasPermission('listing.moderate'));
+        self::assertTrue($fresh->hasRole('field_agent'));
+        self::assertTrue($fresh->hasPermission('building.manage'));
 
         $row = $this->lastAudit('user.roles_changed');
         self::assertSame((string) $target->id, $row['entity_id']);
-        self::assertStringContainsString('moderator', (string) $row['changes']);
+        self::assertStringContainsString('field_agent', (string) $row['changes']);
 
         // Same set again: nothing to write, nothing to audit.
-        self::assertSame('unchanged', $this->service()->setRoles($admin, $fresh, ['moderator', 'caretaker'], $this->actor));
+        self::assertSame('unchanged', $this->service()->setRoles($admin, $fresh, ['field_agent', 'caretaker'], $this->actor));
     }
 
     public function testRoleGuards(): void
@@ -164,25 +165,18 @@ final class AdminDatabaseTest extends DatabaseTestCase
         }
     }
 
-    public function testLastAdminKeepsTheRole(): void
+    public function testBackOfficeNeverRemovesTheAdminRole(): void
     {
         $admin = $this->admin();
         $other = $this->admin();
 
-        // With two admins the first demotion is legal.
+        // Unticking everything office-side changes only the phone roles; admin stays.
+        // Office roles change on the server (staff:roles), so a back office can never lock itself out.
         self::assertSame('saved', $this->service()->setRoles($admin, $other, ['caretaker'], $this->actor));
-
-        // If $admin is now the only admin in the database, stripping that role is
-        // refused — a back office can never lock itself out. (Skipped when the
-        // environment happens to carry other admin accounts.)
-        if ($this->users->adminCount() === 1) {
-            try {
-                $this->service()->setRoles($other, $admin, ['caretaker'], $this->actor);
-                self::fail('demoted the last admin');
-            } catch (HttpException $e) {
-                self::assertSame(400, $e->status());
-            }
-        }
+        $after = $this->users->find($other->id);
+        self::assertNotNull($after);
+        self::assertTrue($after->hasRole('admin'));
+        self::assertTrue($after->hasRole('caretaker'));
     }
 
     public function testUserSearch(): void
@@ -195,6 +189,12 @@ final class AdminDatabaseTest extends DatabaseTestCase
 
         $byName = $repo->searchUsers($target->firstName . ' ' . $target->lastName, null, null, 1, 25);
         self::assertContains($target->publicId, array_column($byName['rows'], 'public_id'));
+
+        // LIKE wildcards in the box are plain characters, not "match everything".
+        self::assertSame(0, $repo->searchUsers('%', null, null, 1, 25)['total']);
+        self::assertSame(0, $repo->searchUsers('_', null, null, 1, 25)['total']);
+        // Page numbers far past the end are clamped, not turned into huge offsets.
+        self::assertSame([], $repo->searchUsers(null, null, null, PHP_INT_MAX, 25)['rows']);
 
         $byRole = $repo->searchUsers(null, 'moderator', null, 1, 25);
         self::assertNotContains($target->publicId, array_column($byRole['rows'], 'public_id'));
@@ -221,7 +221,7 @@ final class AdminDatabaseTest extends DatabaseTestCase
         }
 
         // The forUser trail joins actor names for the detail page.
-        $trail = $this->auditRepo->forUser($target->id);
+        $trail = $this->auditRepo->forUser($target->id, $target->publicId);
         self::assertNotEmpty($trail);
         self::assertSame('user.suspended', $trail[0]['action']);
         self::assertNotSame('', $trail[0]['actor_name']);
@@ -247,7 +247,8 @@ final class AdminDatabaseTest extends DatabaseTestCase
 
         $dash = $kernel->handle(new Request('GET', '/admin', [], [], [], $cookies, $server));
         self::assertSame(200, $dash->status());
-        self::assertStringContainsString('Back office', $dash->body());
+        self::assertStringContainsString('Needs attention', $dash->body());
+        self::assertStringContainsString('Recent activity', $dash->body());
 
         $list = $kernel->handle(new Request('GET', '/admin/users', [], [], [], $cookies, $server));
         self::assertSame(200, $list->status());
@@ -274,8 +275,28 @@ final class AdminDatabaseTest extends DatabaseTestCase
         // The audit browser shows the row; the filter finds it again.
         $auditPage = $kernel->handle(new Request('GET', '/admin/audit', ['action' => 'suspended'], [], [], $cookies, $server));
         self::assertSame(200, $auditPage->status());
-        self::assertStringContainsString('user.suspended', $auditPage->body());
+        self::assertStringContainsString('action-tag--user', $auditPage->body());
+        self::assertStringContainsString('suspended', $auditPage->body());
         self::assertStringContainsString((string) $target->id, $auditPage->body());
+
+        // "All entries" for a person: by them or about them, under either id form.
+        $theirs = $kernel->handle(new Request('GET', '/admin/audit', ['user' => $target->publicId], [], [], $cookies, $server));
+        self::assertSame(200, $theirs->status());
+        self::assertStringContainsString('fake listings', $theirs->body());
+
+        // A failed action explains itself once, from the session; text in the URL is never shown.
+        $page3 = $kernel->handle(new Request('GET', '/admin/users/' . $otherAdmin->publicId, ['err' => 'Call 0700 000 000 now'], [], [], $cookies, $server));
+        self::assertStringNotContainsString('Call 0700', $page3->body());
+        preg_match('/name="_token" value="([^"]+)"/', $page3->body(), $t3);
+        $refused = $kernel->handle(new Request(
+            'POST', '/admin/users/' . $otherAdmin->publicId . '/suspend',
+            [], ['_token' => $t3[1] ?? ''], [], $cookies, $server,
+        ));
+        self::assertSame(303, $refused->status());
+        $shown = $kernel->handle(new Request('GET', '/admin/users/' . $otherAdmin->publicId, ['done' => 'error'], [], [], $cookies, $server));
+        self::assertStringContainsString('cannot be suspended', $shown->body());
+        $again = $kernel->handle(new Request('GET', '/admin/users/' . $otherAdmin->publicId, ['done' => 'error'], [], [], $cookies, $server));
+        self::assertStringNotContainsString('cannot be suspended', $again->body());
 
         // Restore over HTTP.
         $page2 = $kernel->handle(new Request('GET', '/admin/users/' . $target->publicId, [], [], [], $cookies, $server));
@@ -326,7 +347,7 @@ final class AdminDatabaseTest extends DatabaseTestCase
         $session->set('user_id', $user->id);
         $session->save();
         $this->sessions->create(
-            $session->id(), $user->id, 'test-ip', 'test-ua',
+            $session->id(), $user->id, 'test-ip', $kernel->container()->get('hasher')->keyed('ua|'),
             $this->clock->now()->modify('+7 days'), $this->clock->now(),
         );
         $this->fxSessionIds[] = $session->id();

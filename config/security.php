@@ -15,6 +15,9 @@ return [
         'lifetime' => 604800,             // 7 days; staff get 30 min idle enforced in Accounts
         'idle_timeout_staff' => 1800,
         'idle_timeout_caretaker' => 604800,
+        // Absolute session age, however active: staff sign in again every working day.
+        'max_age_staff' => 43200,          // 12 h
+        'max_age_caretaker' => 2592000,    // 30 days
     ],
     // CIDRs allowed to set X-Forwarded-For (Cloudflare ranges in production). Empty: trust the peer IP.
     'trusted_proxies' => $csv('TRUSTED_PROXIES'),
@@ -61,6 +64,11 @@ return [
             ['limit' => 30, 'window' => 60, 'scope' => 'user'],
             ['limit' => 300, 'window' => 3600, 'scope' => 'user'],
         ],
+        // Staff setup links: 256-bit tokens, so this only stops hammering.
+        'login.setup' => [
+            ['limit' => 10, 'window' => 300, 'scope' => 'ip'],
+            ['limit' => 30, 'window' => 3600, 'scope' => 'ip'],
+        ],
         'account.security' => [
             ['limit' => 5, 'window' => 900, 'scope' => 'user'],
             ['limit' => 20, 'window' => 86400, 'scope' => 'user'],
@@ -99,11 +107,16 @@ return [
             ['limit' => 10, 'window' => 60, 'scope' => 'ip'],
             ['limit' => 60, 'window' => 3600, 'scope' => 'ip'],
         ],
-        // Provider callbacks come from a few IPs in bursts.
+        // Back-office searches (users, audit): generous for a person, a wall for a script.
+        'admin.read' => [
+            ['limit' => 120, 'window' => 60, 'scope' => 'user'],
+            ['limit' => 2000, 'window' => 3600, 'scope' => 'user'],
+        ],
         'admin.write' => [
             ['limit' => 30, 'window' => 60, 'scope' => 'user'],
             ['limit' => 600, 'window' => 3600, 'scope' => 'user'],
         ],
+        // Provider callbacks come from a few IPs in bursts.
         'hooks' => [
             ['limit' => 600, 'window' => 60, 'scope' => 'ip'],
         ],

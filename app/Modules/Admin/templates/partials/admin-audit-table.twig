@@ -1,0 +1,64 @@
+{# Audit rows as a table (Overview, Audit log, user detail).
+   rows: hydrated audit rows; compact: hide the details column; caption: for screen readers. #}
+{% set compact = compact|default(false) %}
+<div class="table-wrap">
+    <table class="table table--data">
+        <caption class="visually-hidden">{{ caption|default('Audit entries') }}</caption>
+        <thead>
+            <tr>
+                <th scope="col">Time (UTC)</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Action</th>
+                <th scope="col">Entity</th>
+                {% if not compact %}<th scope="col">Details</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                {% set parts = row.action|split('.') %}
+                <tr>
+                    <td class="mono muted" title="{{ row.created_at|date('Y-m-d H:i:s') }} UTC">
+                        {{ row.created_at|date('j M') }} <span class="table__sub">{{ row.created_at|date('H:i') }}</span>
+                    </td>
+                    <td>
+                        {% if row.actor_user_id %}
+                            <a href="/admin/audit?actor={{ row.actor_user_id }}" title="Everything this person did">{{ row.actor_name ?: 'User #' ~ row.actor_user_id }}</a>
+                        {% else %}
+                            <span class="muted">System</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="action-tag action-tag--{{ parts|first }}">{{ parts|first }}</span>
+                        {{ parts|slice(1)|join(' ')|replace({'_': ' '}) }}
+                    </td>
+                    <td>
+                        {% if row.entity_type == 'user' and row.entity_id|length == 26 %}
+                            <a class="mono" href="/admin/users/{{ row.entity_id }}">user · {{ row.entity_id|slice(0, 8) }}…</a>
+                        {% elseif row.entity_type == 'listing' and row.entity_id|length == 26 %}
+                            <a class="mono" href="/l/{{ row.entity_id }}">listing · {{ row.entity_id|slice(0, 8) }}…</a>
+                        {% else %}
+                            <a class="mono" href="/admin/audit?entity_type={{ row.entity_type|url_encode }}&amp;entity_id={{ row.entity_id|url_encode }}">{{ row.entity_type }}{% if row.entity_id %} · {{ row.entity_id|length > 12 ? row.entity_id|slice(0, 8) ~ '…' : row.entity_id }}{% endif %}</a>
+                        {% endif %}
+                    </td>
+                    {% if not compact %}
+                        <td class="table__details">
+                            {% for key, change in row.changes %}
+                                <div><span class="muted">{{ key|replace({'_': ' '}) }}</span>
+                                    {% set flags = constant('JSON_UNESCAPED_UNICODE') b-or constant('JSON_UNESCAPED_SLASHES') %}
+                                    {% if change is iterable and (change.from is defined or change.to is defined) %}
+                                        {{ change.from is defined and change.from is not null ? change.from|json_encode(flags)|trim('"') : '—' }}
+                                        → {{ change.to is defined and change.to is not null ? change.to|json_encode(flags)|trim('"') : '—' }}
+                                    {% else %}
+                                        {{ change|json_encode(flags)|trim('"') }}
+                                    {% endif %}
+                                </div>
+                            {% else %}
+                                <span class="muted">—</span>
+                            {% endfor %}
+                        </td>
+                    {% endif %}
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

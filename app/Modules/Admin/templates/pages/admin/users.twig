@@ -3,90 +3,102 @@
 {% block title %}Users · {{ app.name }}{% endblock %}
 
 {% block content %}
-<main class="page">
-    <div class="section-head">
+<main class="page page--wide">
+    <header class="page-head">
         <div>
-            <h1 class="u-flush-head">Users</h1>
-            <p class="muted">{{ total }} account{{ total == 1 ? '' : 's' }} match.</p>
+            <p class="page-head__eyebrow">Administration</p>
+            <h1>Users</h1>
+            <p class="muted">{{ total|number_format }} account{{ total == 1 ? '' : 's' }}{{ filters|filter(f => f)|length > 0 ? ' match these filters' : '' }}.</p>
         </div>
-        <a class="btn btn--ghost" href="/admin">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Back office</a>
-    </div>
+    </header>
 
-    <form method="get" action="/admin/users" class="card u-pad">
-        <div class="u-row u-gap">
-            <div class="field u-grow">
-                <label for="f-q">Search</label>
-                <input id="f-q" name="q" type="search" value="{{ filters.q|default('') }}" placeholder="Name, phone or email" autocomplete="off">
-            </div>
-            <div class="field">
-                <label for="f-role">Role</label>
-                <select id="f-role" name="role">
-                    <option value="">Any</option>
-                    {% for r in lookups('roles') %}
-                        <option value="{{ r.code }}" {% if filters.role|default('') == r.code %}selected{% endif %}>{{ r.label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="field">
-                <label for="f-status">Status</label>
-                <select id="f-status" name="status">
-                    <option value="">Any</option>
-                    {% for s in [{code: 'probation', label: 'Probation'}, {code: 'trusted', label: 'Trusted'}, {code: 'suspended', label: 'Suspended'}] %}
-                        <option value="{{ s.code }}" {% if filters.status|default('') == s.code %}selected{% endif %}>{{ s.label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-        </div>
-        <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'search' } only %} Filter</button>
+    <form method="get" action="/admin/users" class="filter-bar" role="search" aria-label="Filter users">
+        <label class="filter-bar__search">
+            <span class="visually-hidden">Search</span>
+            {% include 'components/icon.twig' with { name: 'search' } only %}
+            <input name="q" type="search" value="{{ filters.q|default('') }}" placeholder="Name, phone or email" autocomplete="off" maxlength="100">
+        </label>
+        <label>
+            <span class="visually-hidden">Role</span>
+            <select name="role">
+                <option value="">All roles</option>
+                {% for r in lookups('roles') %}
+                    <option value="{{ r.code }}" {% if filters.role|default('') == r.code %}selected{% endif %}>{{ r.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>
+            <span class="visually-hidden">Status</span>
+            <select name="status">
+                <option value="">Any status</option>
+                {% for s in [{code: 'probation', label: 'Probation'}, {code: 'trusted', label: 'Trusted'}, {code: 'suspended', label: 'Suspended'}] %}
+                    <option value="{{ s.code }}" {% if filters.status|default('') == s.code %}selected{% endif %}>{{ s.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button class="btn btn--sm" type="submit">Apply</button>
+        {% if filters|filter(f => f)|length > 0 %}
+            <a class="btn btn--ghost btn--sm" href="/admin/users">Clear</a>
+        {% endif %}
     </form>
 
     {% if rows is empty %}
-        <div class="empty-state u-mt-4">
+        <div class="panel panel__empty">
             {% include 'components/icon.twig' with { name: 'user' } only %}
             <p>No accounts match.</p>
         </div>
     {% else %}
-        <div class="u-stack u-mt-4">
-            {% for u in rows %}
-                <article class="card u-pad">
-                    <div class="u-row">
-                        <div class="u-grow">
-                            <h3 class="card__title">
-                                <a href="/admin/users/{{ u.public_id }}">{{ u.first_name }} {{ u.last_name }}</a>
-                            </h3>
-                            <p class="card__meta">
-                                <span class="mono">{{ u.phone_e164 }}</span>
-                                {% if u.email %} · {{ u.email }}{% endif %}
-                                · joined {{ u.created_at|date('j M Y') }}
-                            </p>
-                            <div class="card__badges">
+        <div class="table-wrap">
+            <table class="table table--data">
+                <caption class="visually-hidden">Accounts, newest first</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Phone</th>
+                        <th scope="col">Roles</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="u-num">Trust</th>
+                        <th scope="col">Joined</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for u in rows %}
+                        <tr>
+                            <th scope="row">
+                                <a class="person" href="/admin/users/{{ u.public_id }}">
+                                    <span class="avatar" aria-hidden="true">{{ u.first_name|first|upper }}{{ u.last_name|first|upper }}</span>
+                                    <span>
+                                        {{ u.first_name }} {{ u.last_name }}
+                                        {% if u.email %}<span class="table__sub">{{ u.email }}</span>{% endif %}
+                                    </span>
+                                </a>
+                            </th>
+                            <td class="mono">{{ u.phone_e164 }}</td>
+                            <td>
                                 {% for role in u.role_codes|default('')|split(',') %}
-                                    {% if role %}{% include 'components/badge.twig' with { label: role, tone: 'plain', icon: 'user' } only %}{% endif %}
+                                    {% if role %}<span class="pill">{{ role|replace({'_': ' '}) }}</span>{% endif %}
                                 {% endfor %}
-                                {% include 'components/badge.twig' with { label: 'Trust ' ~ u.trust_score, tone: 'plain', icon: 'shield-check' } only %}
+                            </td>
+                            <td>
+                                {% set codes = u.role_codes|default('')|split(',') %}
                                 {% if u.suspended_at %}
-                                    {% include 'components/badge.twig' with { label: 'Suspended', tone: 'danger', icon: 'x' } only %}
-                                {% elseif u.verified %}
-                                    {% include 'components/badge.twig' with { label: 'Verified', tone: 'verified', icon: 'circle-check' } only %}
+                                    <span class="status status--danger">Suspended</span>
+                                {% elseif u.verified or codes|filter(c => c in ['admin', 'moderator', 'editor'])|length > 0 %}
+                                    <span class="status status--ok">Active</span>
+                                {% else %}
+                                    <span class="status status--warn">Unverified</span>
                                 {% endif %}
-                            </div>
-                        </div>
-                        <a class="btn btn--ghost btn--sm" href="/admin/users/{{ u.public_id }}">Open</a>
-                    </div>
-                </article>
-            {% endfor %}
+                                {% if u.totp %}<span class="pill" title="Authenticator enrolled">2FA</span>{% endif %}
+                            </td>
+                            <td class="u-num mono">{{ u.trust_score }}</td>
+                            <td class="mono muted" title="{{ u.created_at|date('Y-m-d H:i') }}">{{ u.created_at|date('j M Y') }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </div>
 
-        {% if page > 1 or has_more %}
-            <nav class="u-row u-mt-4" aria-label="Pages">
-                {% if page > 1 %}
-                    <a class="btn btn--ghost btn--sm" href="/admin/users?{{ filters|merge({page: page - 1})|url_encode }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
-                {% endif %}
-                {% if has_more %}
-                    <a class="btn btn--ghost btn--sm u-ml-auto" href="/admin/users?{{ filters|merge({page: page + 1})|url_encode }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
-                {% endif %}
-            </nav>
-        {% endif %}
+        {% include 'partials/admin-pager.twig' with { base: '/admin/users', filters: filters, page: page, has_more: has_more, total: total, shown: rows|length, per_page: per_page|default(25) } only %}
     {% endif %}
 </main>
 {% endblock %}

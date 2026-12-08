@@ -3,63 +3,85 @@
 {% block title %}Overview · {{ app.name }}{% endblock %}
 
 {% block content %}
-<main class="page">
+<main class="page page--wide">
     {% set v = viewer() %}
-    <div class="section-head">
+    <header class="page-head">
         <div>
-            <h1 class="u-flush-head">Hello, {{ v.firstName }}</h1>
-            {% set waiting = badges|reduce((sum, n) => sum + n, 0) %}
-            <p class="muted">{{ waiting > 0 ? waiting ~ ' waiting for staff right now.' : 'Nothing waiting right now.' }}</p>
+            <p class="page-head__eyebrow">{{ 'now'|date('l j F Y') }}</p>
+            <h1>Overview</h1>
+            <p class="muted">Signed in as {{ v.firstName }} {{ v.lastName }} · {{ v.roles|map(r => r|replace({'_': ' '}))|join(', ') }}</p>
         </div>
-    </div>
+    </header>
 
-    <h2>Today</h2>
-    <div class="dash-cards">
-        {% if badges.review is defined %}
-            <a class="dash-card{% if badges.review > 0 %} dash-card--warn{% endif %}" href="/moderation">
-                <b>{{ badges.review }}</b><span>Review queue</span><small>Posts waiting and open flags</small>
-            </a>
-        {% endif %}
-        {% if badges.guides is defined %}
-            <a class="dash-card" href="/admin/areas">
-                <b>{{ badges.guides }}</b><span>Unpublished guide drafts</span><small>Saved but not live</small>
-            </a>
-        {% endif %}
-        {% if badges.field is defined %}
-            <a class="dash-card" href="/field">
-                <b>{{ badges.field }}</b><span>Field: waiting for YES</span><small>Your onboardings not yet confirmed</small>
-            </a>
-        {% endif %}
-    </div>
-
-    {% if counts %}
-    <h2 class="u-mt-4">Back office</h2>
-    <div class="stat-cards">
-        <div class="stat-card"><small>Live listings</small><b>{{ counts.live }}</b></div>
-        <a class="stat-card" href="/moderation"><small>Pending review</small><b>{{ counts.pending_review }}</b></a>
-        <a class="stat-card" href="/moderation"><small>Open flags</small><b>{{ counts.open_flags }}</b></a>
-        <div class="stat-card"><small>Disputed</small><b>{{ counts.disputed }}</b></div>
-        <div class="stat-card"><small>Open reports</small><b>{{ counts.open_reports }}</b></div>
-        <a class="stat-card" href="/admin/users?status=suspended"><small>Suspended</small><b>{{ counts.suspended }}</b></a>
-        <a class="stat-card" href="/admin/users"><small>Signups · 7d</small><b>{{ counts.signups_7d }}</b></a>
-    </div>
+    {# What needs a person now: only the queues this account can act on. #}
+    {% set tasks = [] %}
+    {% if badges.review is defined %}
+        {% set tasks = tasks|merge([{ n: badges.review, label: 'Posts and flags waiting for review', href: '/moderation', icon: 'shield-check', tone: 'warn' }]) %}
     {% endif %}
+    {% if counts %}
+        {% set tasks = tasks|merge([
+            { n: counts.open_reports, label: 'Open reports from renters', href: '/moderation', icon: 'flag', tone: 'alert' },
+            { n: counts.disputed, label: 'Disputed listings', href: '/moderation', icon: 'triangle-alert', tone: 'alert' },
+        ]) %}
+    {% endif %}
+    {% if badges.guides is defined %}
+        {% set tasks = tasks|merge([{ n: badges.guides, label: 'Area guide drafts not published', href: '/admin/areas', icon: 'file-text', tone: 'plain' }]) %}
+    {% endif %}
+    {% if badges.field is defined and badges.field > 0 %}
+        {% set tasks = tasks|merge([{ n: badges.field, label: 'Onboardings waiting for the caretaker’s YES', href: '/field', icon: 'navigation', tone: 'plain' }]) %}
+    {% endif %}
+    {% set open = tasks|filter(t => t.n > 0) %}
+
+    <div class="ov-grid">
+        <section class="panel" aria-labelledby="h-attention">
+            <div class="panel__head">
+                <h2 id="h-attention">Needs attention</h2>
+                {% if open is not empty %}<span class="pill pill--warn">{{ open|length }} open</span>{% endif %}
+            </div>
+            {% if open is empty %}
+                <div class="panel__empty">
+                    {% include 'components/icon.twig' with { name: 'circle-check' } only %}
+                    <p><b>All clear.</b> Nothing is waiting for staff.</p>
+                </div>
+            {% else %}
+                <ul class="task-rows">
+                    {% for t in open %}
+                        <li>
+                            <a class="task-row task-row--{{ t.tone }}" href="{{ t.href }}">
+                                <span class="task-row__icon">{% include 'components/icon.twig' with { name: t.icon } only %}</span>
+                                <span class="task-row__label">{{ t.label }}</span>
+                                <b class="task-row__n">{{ t.n }}</b>
+                                {% include 'components/icon.twig' with { name: 'arrow-right' } only %}
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+        </section>
+
+        {% if counts %}
+            <section class="panel" aria-labelledby="h-kpi">
+                <div class="panel__head"><h2 id="h-kpi">Platform</h2></div>
+                <dl class="kpis">
+                    <div class="kpi"><dt>Live listings</dt><dd>{{ counts.live|number_format }}</dd></div>
+                    <a class="kpi" href="/moderation"><dt>Pending review</dt><dd>{{ counts.pending_review|number_format }}</dd></a>
+                    <a class="kpi" href="/moderation"><dt>Open flags</dt><dd>{{ counts.open_flags|number_format }}</dd></a>
+                    <a class="kpi" href="/admin/users"><dt>New accounts · 7 days</dt><dd>{{ counts.signups_7d|number_format }}</dd></a>
+                    <a class="kpi{% if counts.suspended > 0 %} kpi--muted{% endif %}" href="/admin/users?status=suspended"><dt>Suspended accounts</dt><dd>{{ counts.suspended|number_format }}</dd></a>
+                    <a class="kpi" href="/moderation"><dt>Disputed</dt><dd>{{ counts.disputed|number_format }}</dd></a>
+                </dl>
+            </section>
+        {% endif %}
+    </div>
 
     {% if recent is not empty %}
-    <section class="card u-pad u-mt-4">
-        <div class="section-head">
-            <h2 class="u-flush-head">Latest audit entries</h2>
-            <a class="btn btn--ghost btn--sm" href="/admin/audit">All entries {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
-        </div>
-        <div class="u-stack">
-                {% for row in recent %}
-                    <div class="u-row">
-                        <span class="muted">{{ row.created_at|date('j M H:i') }}</span>
-                        <span class="u-grow"><b>{{ row.actor_name ?: 'system' }}</b> · {{ row.action }} · {{ row.entity_type }}{% if row.entity_id %}:{{ row.entity_id }}{% endif %}</span>
-                    </div>
-                {% endfor %}
+        <section class="panel u-mt-4" aria-labelledby="h-activity">
+            <div class="panel__head">
+                <h2 id="h-activity">Recent activity</h2>
+                <a class="btn btn--ghost btn--sm" href="/admin/audit">Audit log {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
             </div>
-    </section>
+            {% include 'partials/admin-audit-table.twig' with { rows: recent, compact: true, caption: 'Latest audit entries' } only %}
+        </section>
     {% endif %}
 </main>
 {% endblock %}

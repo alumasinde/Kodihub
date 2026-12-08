@@ -49,6 +49,30 @@ final class RateLimitTest extends TestCase
         }
     }
 
+    /** Regression: "0712…", "+254712…" and "0712 345 678" each had their own SMS budget. */
+    public function testOneNumberIsOneBudgetHoweverItIsTyped(): void
+    {
+        $mw = (new RateLimit(new FileRateStore($this->dir), new Hasher('k'), [
+            'sms' => [['limit' => 1, 'window' => 60, 'scope' => 'phone']],
+        ]))->with('sms');
+        $next = static fn (): Response => Response::text('ok');
+        $send = static fn (string $phone): Response => $mw->handle(
+            new Request('POST', '/login/code', [], ['phone' => $phone], [], [], ['REMOTE_ADDR' => '10.' . random_int(0, 255) . '.0.1']),
+            $next,
+        );
+
+        $send('0712345678');
+        foreach (['+254712345678', '0712 345 678', '254-712-345-678', ' 712345678'] as $same) {
+            try {
+                $send($same);
+                self::fail("{$same} got its own budget");
+            } catch (\App\Core\Http\HttpException $e) {
+                self::assertSame(429, $e->status());
+            }
+        }
+        self::assertSame('ok', $send('0722345678')->body(), 'another number is another budget');
+    }
+
     /** Regression: two rules on one scope shared a counter, so each request counted twice. */
     public function testTwoWindowsOnOneScopeCountSeparately(): void
     {

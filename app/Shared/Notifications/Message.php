@@ -12,6 +12,8 @@ final class Message
         public readonly string $channel,
         public readonly string $to,
         public readonly string $body,
+        /** Set for WhatsApp: the approved template to send; $body is then a readable copy for logs. */
+        public readonly ?WhatsAppTemplateMessage $whatsapp = null,
     ) {
     }
 }

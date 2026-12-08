@@ -53,11 +53,31 @@ final class RateLimit implements ParametrizedMiddleware
         return match ($scope) {
             'ip' => $ip,
             'visitor' => $this->hasher->visitor($request->clientIp(), $request->header('User-Agent') ?? ''),
-            'phone' => $request->input('phone') ?? $ip,
+            'phone' => $this->phoneKey($request) ?? $ip,
             'email' => is_string($email = $request->input('email')) && trim($email) !== '' ? 'e:' . mb_strtolower(trim($email)) : $ip,
             'user' => $this->userKey($request) ?? $ip,
             default => $ip,
         };
+    }
+
+    /**
+     * One key per number however it is typed: "0712 345 678", "+254712345678" and
+     * "254-712-345678" all count against the same budget (digits only, last 9).
+     * With no number in the form (resend), the number waiting in the session.
+     */
+    private function phoneKey(Request $request): ?string
+    {
+        $raw = $request->input('phone');
+        if (!is_string($raw) || trim($raw) === '') {
+            $session = $request->attribute('session');
+            $raw = $session instanceof Session ? $session->get('login_phone') : null;
+        }
+        if (!is_string($raw)) {
+            return null;
+        }
+        $digits = (string) preg_replace('/\D+/', '', $raw);
+
+        return $digits === '' ? null : 'p:' . substr($digits, -9);
     }
 
     private function userKey(Request $request): ?string

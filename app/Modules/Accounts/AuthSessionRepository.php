@@ -39,10 +39,12 @@ final class AuthSessionRepository
         ]);
     }
 
-    /** @return array{id: string, user_id: int, last_seen_at: string, expires_at: string}|null */
+    /** @return array{id: string, user_id: int, last_seen_at: string, expires_at: string, created_at: string, user_agent_hash: string}|null */
     public function find(string $sessionId): ?array
     {
-        $stmt = $this->db()->prepare('SELECT id, user_id, last_seen_at, expires_at FROM sessions WHERE id = :id');
+        $stmt = $this->db()->prepare(
+            'SELECT id, user_id, last_seen_at, expires_at, created_at, user_agent_hash FROM sessions WHERE id = :id'
+        );
         $stmt->execute(['id' => $sessionId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -55,6 +57,8 @@ final class AuthSessionRepository
             'user_id' => (int) $row['user_id'],
             'last_seen_at' => (string) $row['last_seen_at'],
             'expires_at' => (string) $row['expires_at'],
+            'created_at' => (string) $row['created_at'],
+            'user_agent_hash' => (string) $row['user_agent_hash'],
         ];
     }
 

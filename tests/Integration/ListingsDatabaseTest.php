@@ -395,4 +395,108 @@ final class ListingsDatabaseTest extends DatabaseTestCase
             }
         }
     }
+
+    public function testEditUpdatesFieldsAndWritesAnAuditRow(): void
+    {
+        $owner = $this->caretaker();
+        $building = $this->building($owner);
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+
+        $fresh = $this->service()->update($owner, $listing, $building, $this->input([
+            'rent' => '21500',
+            'floor' => '5th',
+            'description' => 'Bright corner unit.',
+        ]), new AuditActor($owner->id, null, 'test'));
+
+        $this->assertSame(21500, $fresh->rent);
+        $this->assertSame('5th', $fresh->floor);
+        $this->assertSame('Bright corner unit.', $fresh->description);
+        // A probation post keeps waiting for review — nothing new to approve.
+        $this->assertSame('pending_review', $fresh->statusCode);
+
+        $audit = self::scalar($this->db(), "SELECT COUNT(*) FROM audit_logs WHERE action = 'listing.updated' AND entity_id = ?", [$listing->publicId]);
+        $this->assertSame(1, (int) $audit);
+    }
+
+    public function testEditResubmitsARejectedListing(): void
+    {
+        $owner = $this->caretaker();
+        $building = $this->building($owner);
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+        $this->listings->setStatus($listing->id, 'rejected', $owner->id, $this->clock->now());
+
+        $fresh = $this->service()->update($owner, $listing, $building, $this->input(), new AuditActor($owner->id, null, 'test'));
+
+        // Fixed it and saved — the unit goes back to the queue, never straight live.
+        $this->assertSame('pending_review', $fresh->statusCode);
+    }
+
+    public function testProbationEditPullsALiveListingBackToReview(): void
+    {
+        $owner = $this->caretaker();
+        $building = $this->building($owner);
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+        // A moderator approved it — now the caretaker swaps the content.
+        $this->listings->setStatus($listing->id, 'active', $owner->id, $this->clock->now());
+        $listing = $this->listings->findByPublicId($listing->publicId) ?? $listing;
+        $this->assertTrue($listing->isLive($this->clock->now()));
+
+        $fresh = $this->service()->update($owner, $listing, $building, $this->input(['rent' => '25000']), new AuditActor($owner->id, null, 'test'));
+
+        $this->assertSame('pending_review', $fresh->statusCode);
+        $this->assertFalse($fresh->isLive($this->clock->now()));
+    }
+
+    public function testTrustedEditOfALiveListingStaysLive(): void
+    {
+        $owner = $this->caretaker();
+        $this->users->raiseTrust($owner->id, ListingService::TRUSTED_SCORE, 100, $this->clock->now());
+        $owner = $this->users->find($owner->id) ?? $owner;
+        $building = $this->building($owner);
+        // Trusted posts go straight live (design §8).
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+        $this->assertSame('active', $listing->statusCode);
+
+        $fresh = $this->service()->update($owner, $listing, $building, $this->input(['rent' => '25000']), new AuditActor($owner->id, null, 'test'));
+
+        $this->assertSame('active', $fresh->statusCode);
+        $this->assertTrue($fresh->isLive($this->clock->now()));
+    }
+
+    public function testEditOfSomeoneElsesUnitIsForbidden(): void
+    {
+        $owner = $this->caretaker();
+        $other = $this->caretaker();
+        $building = $this->building($owner);
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+
+        try {
+            $this->service()->update($other, $listing, $building, $this->input(), new AuditActor($other->id, null, 'test'));
+            $this->fail('edited another caretaker\'s unit');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->status());
+        }
+    }
+
+    public function testEditRemovesPhotosAndKeepsTheRest(): void
+    {
+        $owner = $this->caretaker();
+        $building = $this->building($owner);
+        $listing = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+        $driver = $this->lookups($this->db())->id(LookupTable::STORAGE_DRIVERS, 'local');
+        $this->listings->addPhoto($listing->id, $driver, 'a.webp', 800, 600, 1000, null, null, null, 0, $this->clock->now());
+        $this->listings->addPhoto($listing->id, $driver, 'b.webp', 800, 600, 1000, null, null, null, 1, $this->clock->now());
+
+        $photos = $this->listings->photosForEdit($listing->id);
+        $this->assertSame(['a.webp', 'b.webp'], array_column($photos, 'storage_key'));
+
+        // Only ids on this listing delete — a forged foreign id cannot strip it.
+        $foreign = $this->track($this->service()->create($owner, $building, $this->input(), new AuditActor($owner->id, null, 'test')));
+        $this->listings->addPhoto($foreign->id, $driver, 'c.webp', 800, 600, 1000, null, null, null, 0, $this->clock->now());
+        $foreignPhoto = $this->listings->photosForEdit($foreign->id)[0];
+
+        $this->assertSame(1, $this->listings->removePhotos($listing->id, [$photos[0]['id'], $foreignPhoto['id']]));
+        $this->assertSame(['b.webp'], array_column($this->listings->photosForEdit($listing->id), 'storage_key'));
+        $this->assertSame(['c.webp'], array_column($this->listings->photosForEdit($foreign->id), 'storage_key'));
+    }
 }

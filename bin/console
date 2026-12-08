@@ -6,6 +6,7 @@ declare(strict_types=1);
 use App\Core\Database;
 use App\Core\Kernel;
 use App\Core\Migrator;
+use App\Shared\Audit\AuditActor;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Lookups\LookupService;
 use App\Shared\Lookups\LookupTable;
@@ -45,9 +46,16 @@ $commands = [
     'queue:failed'     => 'List failed jobs, newest first',
     'queue:retry'      => 'Put a failed job back on its queue: queue:retry <id|all>',
     'notify:test'      => 'Queue an SMS: notify:test <+2547…> [template, default test]',
-    'user:create'      => 'Create an account: user:create <+2547…> <first> <last> [--role=caretaker] [--email=a@b.co]',
+    'user:create'      => 'Create a phone account: user:create <+2547…> <first> <last> [--role=caretaker|owner|agent|field_agent]',
+    'staff:create'     => 'Create an office staff account (email + password sign-in), print its one-time setup link: staff:create <email> <first> <last> --role=admin|moderator|editor --phone=<+2547…>',
+    'staff:reset'      => 'Lost password or authenticator: clear the password [--totp: and the authenticator], end all sessions, print a new setup link: staff:reset <email> [--totp]',
+    'staff:roles'      => 'Set the office roles of a staff account: staff:roles <email> <admin,moderator,editor|none>',
     'reminders:send'   => 'Ask caretakers about units due their 7-day check (run hourly) [--limit=N]',
-    'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql> <local|mysql>',
+    'whatsapp:templates' => 'Copy WhatsApp template approvals from Meta (log gateway: approve locally) — run after any change at Meta',
+    'whatsapp:opt-in'  => 'A caretaker asked for WhatsApp: whatsapp:opt-in <+2547…> [--off: back to SMS]',
+    'notifications:fallback' => 'Send WhatsApp messages not delivered in time by SMS (run every minute) [--limit=N]',
+    'storage:move'     => 'Move processed photos between drivers: storage:move <local|mysql|r2> <local|mysql|r2>',
+    'storage:check'    => 'Check R2: write, read, delete in both buckets; photos public, incoming not',
     'uploads:prune'    => 'Delete abandoned, rejected and never-attached uploads (run daily)',
     'seo:check'        => 'Check config/seo.php against the category and kind lookups',
     'seo:refresh'      => 'Recount live listings per type + area, apply the index gate, rebuild sitemap.xml',
@@ -73,6 +81,7 @@ $exit = match (true) {
     $command === 'queue:stats' => cmd_queue_stats($kernel),
     $command === 'queue:failed' => cmd_queue_failed($kernel),
     $command === 'queue:retry' => cmd_queue_retry($kernel, (string) ($argv[2] ?? '')),
+    $command === 'storage:check' => cmd_storage_check($kernel),
     $command === 'storage:move' => cmd_storage_move($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')),
     $command === 'uploads:prune' => cmd_uploads_prune($kernel),
     $command === 'seo:check' => cmd_seo_check($kernel),
@@ -83,7 +92,13 @@ $exit = match (true) {
     $command === 'demo:seed' => cmd_demo_seed($kernel, array_slice($argv, 2)),
     $command === 'notify:test' => cmd_notify_test($kernel, (string) ($argv[2] ?? ''), (string) ($argv[3] ?? 'test')),
     $command === 'user:create' => cmd_user_create($kernel, array_slice($argv, 2)),
+    $command === 'staff:create' => cmd_staff_create($kernel, array_slice($argv, 2)),
+    $command === 'staff:reset' => cmd_staff_reset($kernel, array_slice($argv, 2)),
+    $command === 'staff:roles' => cmd_staff_roles($kernel, array_slice($argv, 2)),
     $command === 'reminders:send' => cmd_reminders_send($kernel, array_slice($argv, 2)),
+    $command === 'whatsapp:templates' => cmd_whatsapp_templates($kernel),
+    $command === 'whatsapp:opt-in' => cmd_whatsapp_opt_in($kernel, array_slice($argv, 2)),
+    $command === 'notifications:fallback' => cmd_notifications_fallback($kernel, array_slice($argv, 2)),
     isset($commands[$command]) => cmd_todo($command),
     default => cmd_unknown($command),
 };
@@ -413,14 +428,18 @@ function cmd_user_create(Kernel $kernel, array $args): int
     $first = trim((string) ($args[1] ?? ''));
     $last = trim((string) ($args[2] ?? ''));
     $role = option($args, 'role') ?? 'caretaker';
-    $emailOption = option($args, 'email');
-    $email = $emailOption === null ? null : \App\Modules\Accounts\Password::normalizeEmail($emailOption);
 
-    if ($phone === null || $first === '' || $last === '' || ($emailOption !== null && $email === null)) {
-        fwrite(STDERR, "Usage: user:create <+2547…> <first name> <last name> [--role=caretaker] [--email=name@example.com]\n");
+    if ($phone === null || $first === '' || $last === '' || option($args, 'email') !== null) {
+        fwrite(STDERR, "Usage: user:create <+2547…> <first name> <last name> [--role=caretaker|owner|agent|field_agent]\n");
 
         return 1;
     }
+    if (in_array($role, \App\Modules\Accounts\User::OFFICE_ROLES, true)) {
+        fwrite(STDERR, "'{$role}' is an office role: those sign in with email and password. Use staff:create.\n");
+
+        return 1;
+    }
+    $email = null;
 
     $c = $kernel->container();
     $users = $c->get('accounts.users');
@@ -441,22 +460,207 @@ function cmd_user_create(Kernel $kernel, array $args): int
         return 1;
     }
 
-    if ($email !== null && $users->emailTaken($email, 0)) {
-        fwrite(STDERR, "{$email} belongs to another account.\n");
-
-        return 1;
-    }
-
-    // No password here: staff set their own after the first SMS + authenticator
-    // sign-in (/account/security), so a password never passes through a terminal or an admin.
+    // Phone accounts sign in with an SMS code (field agents add an authenticator on first sign-in).
     $now = $clock->now();
     $user = $users->create($publicIds->generate(), $first, $last, $phone, $email, $now);
     $users->addRole($user->id, $role);
     $users->markPhoneVerified($user->id, $now);
+    staff_audit($kernel)->record('user.created', 'user', $user->publicId, ['role' => $role], AuditActor::system('console'));
 
-    echo "Created {$user->publicId}: {$first} {$last} <{$phone->e164()}>" . ($email !== null ? " {$email}" : '') . " role={$role}\n";
+    echo "Created {$user->publicId}: {$first} {$last} <{$phone->e164()}> role={$role}\n";
 
     return 0;
+}
+
+/**
+ * Office staff (admin, moderator, editor) exist only through this command: no web
+ * page creates them or grants their roles (design §7). The account gets no
+ * password here; the person sets their own through the one-time link printed
+ * below (48 hours, one use), then enrolls an authenticator. Hand the link over
+ * in person or on a channel you trust.
+ *
+ * @param list<string> $args
+ */
+function cmd_staff_create(Kernel $kernel, array $args): int
+{
+    $email = \App\Modules\Accounts\Password::normalizeEmail($args[0] ?? null);
+    $first = trim((string) ($args[1] ?? ''));
+    $last = trim((string) ($args[2] ?? ''));
+    $role = option($args, 'role') ?? '';
+    $phone = Phone::tryParse(option($args, 'phone'));
+
+    if ($email === null || $first === '' || $last === '' || mb_strlen($first) > 60 || mb_strlen($last) > 60 || $phone === null) {
+        fwrite(STDERR, "Usage: staff:create <email> <first name> <last name> --role=admin|moderator|editor --phone=<+2547…>\n"
+            . "The phone only receives security alerts; staff never sign in with it.\n");
+
+        return 1;
+    }
+    if (!in_array($role, \App\Modules\Accounts\User::OFFICE_ROLES, true)) {
+        fwrite(STDERR, "--role must be one of: " . implode(', ', \App\Modules\Accounts\User::OFFICE_ROLES) . ". Phone accounts (caretaker, field_agent) use user:create.\n");
+
+        return 1;
+    }
+
+    $c = $kernel->container();
+    $users = $c->get('accounts.users');
+    $publicIds = $c->get('public_id');
+    $clock = $c->get('clock');
+    $auth = $c->get('auth');
+    assert($users instanceof \App\Modules\Accounts\UserRepository && $clock instanceof Clock && $auth instanceof \App\Modules\Accounts\AuthService);
+
+    if ($users->emailTaken($email, 0)) {
+        fwrite(STDERR, "{$email} belongs to another account.\n");
+
+        return 1;
+    }
+    if ($users->findByPhone($phone) !== null) {
+        fwrite(STDERR, $phone->e164() . " belongs to another account. Staff need their own number for security alerts.\n");
+
+        return 1;
+    }
+
+    $actor = AuditActor::system('console');
+    $user = $users->transaction(function () use ($users, $publicIds, $clock, $email, $first, $last, $phone, $role, $actor, $kernel): \App\Modules\Accounts\User {
+        $now = $clock->now();
+        $created = $users->create($publicIds->generate(), $first, $last, $phone, $email, $now);
+        $users->addRole($created->id, $role);
+        staff_audit($kernel)->record('user.created', 'user', $created->publicId, ['role' => $role, 'via' => 'staff:create'], $actor);
+
+        return $users->find($created->id) ?? $created;
+    });
+    $token = $auth->issueSetupLink($user, $actor);
+
+    echo "Created {$user->publicId}: {$first} {$last} <{$email}> role={$role}\n";
+    echo "One-time setup link (48 hours, works once):\n  " . staff_setup_url($kernel, $token) . "\n";
+
+    return 0;
+}
+
+/**
+ * Lost password or authenticator: the console is the only way back in for office staff.
+ *
+ * @param list<string> $args
+ */
+function cmd_staff_reset(Kernel $kernel, array $args): int
+{
+    $email = \App\Modules\Accounts\Password::normalizeEmail($args[0] ?? null);
+    if ($email === null) {
+        fwrite(STDERR, "Usage: staff:reset <email> [--totp]\n");
+
+        return 1;
+    }
+    $c = $kernel->container();
+    $users = $c->get('accounts.users');
+    $sessions = $c->get('accounts.sessions');
+    $clock = $c->get('clock');
+    $auth = $c->get('auth');
+    $notifications = $c->get('notifications');
+    assert($users instanceof \App\Modules\Accounts\UserRepository && $sessions instanceof \App\Modules\Accounts\AuthSessionRepository
+        && $clock instanceof Clock && $auth instanceof \App\Modules\Accounts\AuthService && $notifications instanceof NotificationService);
+
+    $user = $users->findByEmail($email);
+    if ($user === null || !$user->isOfficeStaff()) {
+        fwrite(STDERR, "No office staff account uses {$email}.\n");
+
+        return 1;
+    }
+    $totp = option($args, 'totp') !== null;
+    $actor = AuditActor::system('console');
+    $kicked = $users->transaction(function () use ($users, $sessions, $clock, $user, $totp, $actor, $kernel): int {
+        $now = $clock->now();
+        $users->setPasswordHash($user->id, null, null, $now);
+        if ($totp) {
+            $users->clearTotpSecret($user->id, $now);
+        }
+        $kicked = $sessions->deleteForUser($user->id);
+        staff_audit($kernel)->record('user.credentials_reset', 'user', $user->publicId, ['totp' => $totp, 'sessions_killed' => $kicked], $actor);
+
+        return $kicked;
+    });
+    $token = $auth->issueSetupLink($user, $actor);
+    $notifications->send(Recipient::user($user->id, $user->phone), 'password_removed', []);
+
+    echo "Reset {$user->publicId} <{$email}>: password cleared" . ($totp ? ', authenticator cleared' : '') . ", {$kicked} session(s) ended.\n";
+    echo "One-time setup link (48 hours, works once):\n  " . staff_setup_url($kernel, $token) . "\n";
+
+    return 0;
+}
+
+/**
+ * Office roles change only here. Removing all of them ends office access (the account keeps any phone roles).
+ *
+ * @param list<string> $args
+ */
+function cmd_staff_roles(Kernel $kernel, array $args): int
+{
+    $email = \App\Modules\Accounts\Password::normalizeEmail($args[0] ?? null);
+    $list = trim((string) ($args[1] ?? ''));
+    $office = \App\Modules\Accounts\User::OFFICE_ROLES;
+    $wanted = $list === 'none' ? [] : array_values(array_unique(array_filter(array_map('trim', explode(',', $list)))));
+    if ($email === null || $list === '' || array_diff($wanted, $office) !== []) {
+        fwrite(STDERR, "Usage: staff:roles <email> <" . implode(',', $office) . "|none>\n");
+
+        return 1;
+    }
+    $c = $kernel->container();
+    $users = $c->get('accounts.users');
+    $sessions = $c->get('accounts.sessions');
+    assert($users instanceof \App\Modules\Accounts\UserRepository && $sessions instanceof \App\Modules\Accounts\AuthSessionRepository);
+
+    $user = $users->findByEmail($email);
+    if ($user === null) {
+        fwrite(STDERR, "No account uses {$email}.\n");
+
+        return 1;
+    }
+    $roles = array_values(array_unique(array_merge(array_diff($user->roles, $office), $wanted)));
+    sort($roles);
+    $before = $user->roles;
+    sort($before);
+    if ($roles === $before) {
+        echo "No change: {$email} already has " . implode(',', $roles) . ".\n";
+
+        return 0;
+    }
+    if ($roles === []) {
+        fwrite(STDERR, "That leaves the account with no role. To end someone's access, suspend the account instead.\n");
+
+        return 1;
+    }
+    if (in_array('admin', $before, true) && !in_array('admin', $roles, true) && $users->adminCount() <= 1) {
+        fwrite(STDERR, "That would remove the last admin.\n");
+
+        return 1;
+    }
+    $kicked = $users->transaction(function () use ($users, $sessions, $user, $roles, $before, $kernel): int {
+        $users->syncRoles($user->id, $roles);
+        // New roles take effect on a fresh sign-in.
+        $kicked = $sessions->deleteForUser($user->id);
+        staff_audit($kernel)->record('user.roles_changed', 'user', (string) $user->id, [
+            'roles' => ['from' => implode(',', $before), 'to' => implode(',', $roles)], 'via' => 'staff:roles',
+        ], AuditActor::system('console'));
+
+        return $kicked;
+    });
+    echo "{$email}: " . implode(',', $before) . ' -> ' . implode(',', $roles) . ", {$kicked} session(s) ended.\n";
+    if (array_intersect($roles, $office) !== [] && !$user->hasPassword) {
+        echo "No password yet: run staff:reset {$email} for a setup link.\n";
+    }
+
+    return 0;
+}
+
+function staff_audit(Kernel $kernel): AuditLogger
+{
+    $audit = $kernel->container()->get('audit');
+    assert($audit instanceof AuditLogger);
+
+    return $audit;
+}
+
+function staff_setup_url(Kernel $kernel, string $token): string
+{
+    return rtrim($kernel->config()->string('app.url'), '/') . '/staff/setup/' . $token;
 }
 
 function cmd_uploads_prune(Kernel $kernel): int
@@ -474,6 +678,58 @@ function cmd_uploads_prune(Kernel $kernel): int
  * Copies each processed photo, points its row at the new driver, then deletes the old copy.
  * Safe to stop and re-run. Drains both upload_sessions results and attached listing_photos.
  */
+/**
+ * Proves an R2 setup end to end before switching STORAGE_DRIVER=r2 (design §7): both buckets
+ * accept writes, reads and deletes; a photo is reachable on R2_PUBLIC_URL; an incoming file is not.
+ */
+function cmd_storage_check(Kernel $kernel): int
+{
+    $manager = $kernel->container()->get('storage.manager');
+    assert($manager instanceof StorageManager);
+    if (!in_array('r2', $manager->codes(), true)) {
+        fwrite(STDERR, "R2 is not configured (R2_* in .env).\n");
+
+        return 1;
+    }
+    $r2 = $manager->driver('r2');
+    $token = bin2hex(random_bytes(8));
+    $photo = "photos/check-{$token}.txt";
+    $incoming = "incoming/check-{$token}";
+    $body = "storage check {$token}";
+    $http = new App\Shared\Http\CurlHttpClient(5, 20);
+    $failed = 0;
+    $step = static function (string $label, callable $check) use (&$failed): void {
+        try {
+            $ok = $check();
+        } catch (Throwable $e) {
+            $ok = false;
+            $label .= ' (' . $e->getMessage() . ')';
+        }
+        echo ($ok ? '  ok    ' : '  FAIL  ') . $label . "\n";
+        $failed += $ok ? 0 : 1;
+    };
+
+    $step('write a photo to the public bucket', static function () use ($r2, $photo, $body): bool { $r2->put($photo, $body, 'text/plain'); return true; });
+    $step('read it back', static fn (): bool => $r2->get($photo) === $body);
+    $step('served on ' . $r2->url($photo), static fn (): bool => $http->get($r2->url($photo))->body === $body);
+    $step('write to the incoming bucket', static function () use ($r2, $incoming, $body): bool { $r2->put($incoming, $body, 'text/plain'); return true; });
+    $step('incoming is NOT public', static function () use ($http, $r2, $photo, $incoming): bool {
+        $publicIncoming = str_replace($photo, $incoming, $r2->url($photo));
+
+        return $http->get($publicIncoming)->status !== 200;
+    });
+    $step('delete both', static function () use ($r2, $photo, $incoming): bool {
+        $r2->delete($photo);
+        $r2->delete($incoming);
+
+        return !$r2->has($photo) && !$r2->has($incoming);
+    });
+
+    echo $failed === 0 ? "R2 is ready. Set STORAGE_DRIVER=r2, then storage:move existing photos.\n" : "{$failed} check(s) failed.\n";
+
+    return $failed === 0 ? 0 : 1;
+}
+
 function cmd_storage_move(Kernel $kernel, string $from, string $to): int
 {
     $manager = $kernel->container()->get('storage.manager');
@@ -761,6 +1017,140 @@ function cmd_reminders_send(Kernel $kernel, array $args): int
     // SMS sent during quiet hours wait in the queue until morning.
     $asked = $service->sendDue(max(1, $limit));
     echo "Asked {$asked} caretaker" . ($asked === 1 ? '' : 's') . " about a unit due its 7-day check.\n";
+
+    return 0;
+}
+
+/** @return array{App\Shared\Notifications\WhatsAppConfig, App\Shared\Notifications\NotificationPolicy, App\Shared\Notifications\TemplateRepository} */
+function whatsapp_parts(Kernel $kernel): array
+{
+    $c = $kernel->container();
+    $config = $c->get('whatsapp.config');
+    $policy = $c->get('notifications.policy');
+    $templates = $c->get('notifications.templates');
+    assert($config instanceof App\Shared\Notifications\WhatsAppConfig
+        && $policy instanceof App\Shared\Notifications\NotificationPolicy
+        && $templates instanceof App\Shared\Notifications\TemplateRepository);
+
+    return [$config, $policy, $templates];
+}
+
+/**
+ * Copies Meta's template approvals into notification_templates (design §18): a message goes
+ * by WhatsApp only once its template is approved here. With WHATSAPP_GATEWAY=log (never in
+ * production) the configured templates are approved locally so the flow can be tried.
+ */
+function cmd_whatsapp_templates(Kernel $kernel): int
+{
+    [$config, $policy, $templates] = whatsapp_parts($kernel);
+    if (!$config->enabled()) {
+        fwrite(STDERR, "WhatsApp is off (WHATSAPP_GATEWAY=off).\n");
+
+        return 1;
+    }
+    $clock = $kernel->container()->get('clock');
+    assert($clock instanceof Clock);
+    $now = $clock->now();
+    $languages = $config->languages();
+
+    $remote = [];
+    if ($config->gateway() === 'meta') {
+        $gateway = $kernel->container()->get('whatsapp.gateway');
+        assert($gateway instanceof App\Shared\Notifications\Gateways\WhatsAppGateway);
+        try {
+            foreach ($gateway->templates() as $t) {
+                $remote[$t['name'] . '|' . $t['language']] = $t;
+            }
+        } catch (RuntimeException $e) {
+            fwrite(STDERR, 'Could not read templates from Meta: ' . $e->getMessage() . "\n");
+
+            return 1;
+        }
+    }
+
+    $appName = $kernel->config()->string('app.name', 'KodiHub');
+    foreach ($policy->whatsappCodes() as $code) {
+        $spec = $policy->whatsapp($code);
+        if ($spec === null) {
+            continue;
+        }
+        foreach ($languages as $locale => $language) {
+            if ($config->gateway() === 'log') {
+                $slots = [];
+                foreach ($spec['params'] as $i => $name) {
+                    $slots[] = '{{' . ($i + 1) . '}}';
+                }
+                $body = "{$appName}: " . implode(' · ', $slots) . ' (log gateway copy)';
+                $templates->syncWhatsApp($code, $locale, $spec['template'], $language, 'approved', $body, $now);
+                echo "{$code} [{$locale}] {$spec['template']}/{$language}: approved (log gateway)\n";
+                continue;
+            }
+            $found = $remote[$spec['template'] . '|' . $language] ?? null;
+            if ($found === null) {
+                $templates->markWhatsAppMissing($code, $locale, $now);
+                echo "{$code} [{$locale}] {$spec['template']}/{$language}: not on Meta, SMS only\n";
+                continue;
+            }
+            $status = strtolower($found['status']);
+            $templates->syncWhatsApp($code, $locale, $spec['template'], $language, $status, $found['body'], $now);
+            echo "{$code} [{$locale}] {$spec['template']}/{$language}: {$status}\n";
+        }
+    }
+
+    return 0;
+}
+
+/**
+ * Records that a caretaker asked for messages on WhatsApp (W1 has no settings page yet).
+ * Opt-in must come from the person: note who asked and how in your own records.
+ *
+ * @param list<string> $args
+ */
+function cmd_whatsapp_opt_in(Kernel $kernel, array $args): int
+{
+    $phone = Phone::tryParse($args[0] ?? null);
+    if ($phone === null) {
+        fwrite(STDERR, "Usage: whatsapp:opt-in <+2547…> [--off]\n");
+
+        return 1;
+    }
+    $c = $kernel->container();
+    $users = $c->get('accounts.users');
+    $prefs = $c->get('whatsapp.preferences');
+    $clock = $c->get('clock');
+    assert($users instanceof \App\Modules\Accounts\UserRepository && $prefs instanceof App\Shared\Notifications\WhatsAppPreferences && $clock instanceof Clock);
+
+    $user = $users->findByPhone($phone);
+    if ($user === null) {
+        fwrite(STDERR, 'No account uses ' . $phone->e164() . ".\n");
+
+        return 1;
+    }
+    $off = option($args, 'off') !== null;
+    $now = $clock->now();
+    $off ? $prefs->optOut($user->id, $now) : $prefs->optIn($user->id, $now);
+    staff_audit($kernel)->record($off ? 'contact.whatsapp_opt_out' : 'contact.whatsapp_opt_in', 'user', $user->publicId, ['via' => 'console'], AuditActor::system('console'));
+
+    echo $phone->e164() . ($off ? ' is back on SMS.' : ' now gets renewal checks on WhatsApp (SMS if it is not delivered).') . "\n";
+    if (!$off && !whatsapp_parts($kernel)[0]->enabled()) {
+        echo "Note: WHATSAPP_GATEWAY=off, so everything still goes by SMS.\n";
+    }
+
+    return 0;
+}
+
+/** @param list<string> $args */
+function cmd_notifications_fallback(Kernel $kernel, array $args): int
+{
+    if (!whatsapp_parts($kernel)[0]->enabled()) {
+        return 0; // nothing can be waiting
+    }
+    $fallback = $kernel->container()->get('whatsapp.fallback');
+    assert($fallback instanceof App\Shared\Notifications\WhatsAppFallback);
+    $sent = $fallback->sweep(max(1, int_option($args, 'limit', 200)));
+    if ($sent > 0) {
+        echo "Sent {$sent} WhatsApp message" . ($sent === 1 ? '' : 's') . " again by SMS (not delivered in time).\n";
+    }
 
     return 0;
 }

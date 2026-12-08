@@ -9,9 +9,14 @@ use App\Shared\Notifications\Channel;
 use App\Shared\Notifications\Message;
 use App\Shared\Notifications\NotificationPolicy;
 use App\Shared\Notifications\NotificationRepository;
+use App\Shared\Notifications\WhatsAppFallback;
+use App\Shared\Notifications\WhatsAppTemplateMessage;
 use App\Shared\Queue\Job;
 use App\Shared\Queue\JobHandler;
 use App\Shared\Support\Clock;
+use DateInterval;
+use InvalidArgumentException;
+use JsonException;
 use RuntimeException;
 
 /**
@@ -29,6 +34,8 @@ final class SendNotificationJob implements JobHandler
         private readonly SecretBox $box,
         private readonly Clock $clock,
         private readonly int $maxAttempts,
+        private readonly ?WhatsAppFallback $fallback = null,
+        private readonly int $fallbackAfter = 900,
     ) {
     }
 
@@ -43,12 +50,20 @@ final class SendNotificationJob implements JobHandler
         $now = $this->clock->now();
         $notAfter = is_int($job->data['not_after'] ?? null) ? $job->data['not_after'] : 0;
         if ($notAfter > 0 && $now->getTimestamp() > $notAfter) {
-            $this->repo->close($id, 'failed', 'expired before it could be sent');
+            // Stale either way: no SMS copy either (it would be just as late).
+            $this->repo->endWhatsApp($id, 'queued', 'failed', 'expired before it could be sent');
 
             return;
         }
 
+        $whatsapp = $row['channel'] === 'whatsapp';
         if (!$this->policy->isCritical($row['template_code']) && $this->repo->isSuppressed($row['channel'], $row['phone'])) {
+            if ($whatsapp && $this->fallback !== null) {
+                // Opted out of WhatsApp only, while this waited: the SMS copy still goes.
+                $this->fallback->fallBack($id, 'opted out of WhatsApp', false);
+
+                return;
+            }
             $this->repo->close($id, 'suppressed', 'opted_out');
 
             return;
@@ -63,16 +78,23 @@ final class SendNotificationJob implements JobHandler
 
         try {
             $body = $this->box->open($job->string('body'));
-        } catch (RuntimeException $e) {
-            $this->repo->close($id, 'failed', $e->getMessage());
+            $template = null;
+            if ($whatsapp) {
+                $data = json_decode($this->box->open($job->string('whatsapp')), true, 8, JSON_THROW_ON_ERROR);
+                $template = WhatsAppTemplateMessage::fromArray(is_array($data) ? $data : []);
+            }
+        } catch (RuntimeException | JsonException | InvalidArgumentException $e) {
+            $this->fail($id, $whatsapp, $e->getMessage());
 
             return;
         }
 
-        $result = $channel->send(new Message($id, $row['channel'], $row['phone'], $body));
+        $result = $channel->send(new Message($id, $row['channel'], $row['phone'], $body, $template));
 
         if ($result->accepted && $result->providerRef !== null) {
-            $this->repo->markSent($id, $result->providerRef, $result->cost, $this->clock->now());
+            $sentAt = $this->clock->now();
+            $due = $whatsapp && $row['has_fallback'] ? $sentAt->add(new DateInterval('PT' . max(60, $this->fallbackAfter) . 'S')) : null;
+            $this->repo->markSent($id, $result->providerRef, $result->cost, $sentAt, $due);
 
             return;
         }
@@ -81,6 +103,19 @@ final class SendNotificationJob implements JobHandler
         if ($result->retryable && $job->attempts < $this->maxAttempts) {
             // The worker backs off and tries again; the row stays 'queued'.
             throw new RuntimeException("Not sent yet (attempt {$job->attempts}/{$this->maxAttempts}): {$error}");
+        }
+
+        $this->fail($id, $whatsapp, $error);
+    }
+
+    /** Failed for good. WhatsApp hands over to its SMS copy (or ends as failed when it has none). */
+    private function fail(int $id, bool $whatsapp, string $error): void
+    {
+        if ($whatsapp && $this->fallback !== null) {
+            $this->repo->setProviderError($id, $error);
+            $this->fallback->fallBack($id, $error);
+
+            return;
         }
 
         $this->repo->close($id, 'failed', $error);

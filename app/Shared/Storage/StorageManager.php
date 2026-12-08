@@ -22,7 +22,7 @@ final class StorageManager
         private readonly string $default,
     ) {
         if (!isset($factories[$default])) {
-            throw new InvalidArgumentException("STORAGE_DRIVER '{$default}' is not available (local | mysql).");
+            throw new InvalidArgumentException("STORAGE_DRIVER '{$default}' is not available (local | mysql | r2).");
         }
     }
 

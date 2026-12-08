@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Http;
 use App\Core\Http\HttpException;
 use App\Core\Http\Request;
 use App\Core\Http\Response;
+use App\Core\Http\Session;
 use App\Core\Security\Hasher;
 use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
@@ -76,7 +77,7 @@ final class AdminController
         $q = $request->input('q', '') ?? '';
         $role = $request->input('role', '') ?? '';
         $status = $request->input('status', '') ?? '';
-        $page = max(1, (int) ($request->input('page', '1') ?? '1'));
+        $page = max(1, min(1000, (int) ($request->input('page', '1') ?? '1')));
 
         $result = $this->admin->searchUsers($q, $role, $status, $page, self::PER_PAGE);
 
@@ -85,6 +86,7 @@ final class AdminController
             'rows' => $result['rows'],
             'total' => $result['total'],
             'page' => $page,
+            'per_page' => self::PER_PAGE,
             'has_more' => $page * self::PER_PAGE < $result['total'],
             'filters' => array_filter(['q' => $q, 'role' => $role, 'status' => $status], fn (string $v) => $v !== ''),
         ]));
@@ -103,9 +105,10 @@ final class AdminController
             'target' => $target,
             'summary' => $this->admin->userSummary($target->id),
             'listings' => $this->admin->userListings($target->id),
-            'trail' => $this->audit->forUser($target->id),
+            'trail' => $this->audit->forUser($target->id, $target->publicId),
             'done' => $request->input('done', '') ?? '',
-            'err' => $request->input('err', '') ?? '',
+            'err' => $this->takeError($request, $target->publicId),
+            'office_roles' => User::OFFICE_ROLES,
         ]));
     }
 
@@ -124,13 +127,6 @@ final class AdminController
     }
 
     /** @param array<string, string> $vars */
-    public function removePassword(Request $request, array $vars): Response
-    {
-        return $this->act($request, $vars, fn (User $admin, User $target, ?string $note, AuditActor $actor): string
-            => $this->service->removePassword($admin, $target, $note, $actor));
-    }
-
-    /** @param array<string, string> $vars */
     public function setRoles(Request $request, array $vars): Response
     {
         $admin = $request->attribute('user');
@@ -144,7 +140,7 @@ final class AdminController
         try {
             $outcome = $this->service->setRoles($admin, $target, $roles, $actor);
         } catch (HttpException $e) {
-            return $this->back($vars['id'], 'err', $e->getMessage());
+            return $this->fail($request, $vars['id'], $e->getMessage());
         }
 
         return $this->back($vars['id'], 'done', $outcome === 'saved' ? 'roles' : 'roles-same');
@@ -158,8 +154,9 @@ final class AdminController
             'entity_type' => $request->input('entity_type', '') ?? '',
             'entity_id' => $request->input('entity_id', '') ?? '',
             'actor' => $request->input('actor', '') ?? '',
+            'user' => $request->input('user', '') ?? '',
         ];
-        $page = max(1, (int) ($request->input('page', '1') ?? '1'));
+        $page = max(1, min(1000, (int) ($request->input('page', '1') ?? '1')));
         $result = $this->audit->browse($filters, $page, self::PER_PAGE);
 
         return Response::html($this->view->render('pages/admin/audit.twig', [
@@ -167,6 +164,7 @@ final class AdminController
             'rows' => $result['rows'],
             'total' => $result['total'],
             'page' => $page,
+            'per_page' => self::PER_PAGE,
             'has_more' => $page * self::PER_PAGE < $result['total'],
             'entity_types' => $this->audit->entityTypes(),
             'filters' => array_filter($filters, fn (string $v) => $v !== ''),
@@ -190,7 +188,7 @@ final class AdminController
         try {
             $outcome = $action($admin, $target, $request->input('note'), $actor);
         } catch (HttpException $e) {
-            return $this->back($vars['id'], 'err', $e->getMessage());
+            return $this->fail($request, $vars['id'], $e->getMessage());
         }
 
         return $this->back($vars['id'], 'done', $outcome);
@@ -205,6 +203,35 @@ final class AdminController
         }
 
         return $target;
+    }
+
+    /**
+     * Back to the user page with an error. The message rides in the session,
+     * not the URL: a crafted link must not print its own text on an admin page.
+     */
+    private function fail(Request $request, string $publicId, string $message): Response
+    {
+        $session = $request->attribute('session');
+        if ($session instanceof Session) {
+            $session->set('admin_error', ['user' => $publicId, 'message' => $message]);
+        }
+
+        return $this->back($publicId, 'done', 'error');
+    }
+
+    /** The error left by the last action on this user, shown once. */
+    private function takeError(Request $request, string $publicId): string
+    {
+        $session = $request->attribute('session');
+        if (!$session instanceof Session) {
+            return '';
+        }
+        $error = $session->get('admin_error');
+        $session->remove('admin_error');
+
+        return is_array($error) && ($error['user'] ?? null) === $publicId && is_string($error['message'] ?? null)
+            ? $error['message']
+            : '';
     }
 
     private function back(string $publicId, string $key, string $value): Response

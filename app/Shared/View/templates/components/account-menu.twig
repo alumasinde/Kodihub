@@ -10,7 +10,7 @@
         <p class="account-menu__who"><b>{{ user.fullName }}</b><span class="mono">{{ user.phone.national }}</span></p>
         <a href="{{ user.homePath }}">{% include 'components/icon.twig' with { name: 'home' } only %} Dashboard</a>
         <a href="/my/account">{% include 'components/icon.twig' with { name: 'user' } only %} Account</a>
-        {% if user.isStaff %}
+        {% if user.isOfficeStaff %}
             <a href="/account/security">{% include 'components/icon.twig' with { name: 'key-round' } only %} Account security</a>
         {% endif %}
         <form method="post" action="/logout">

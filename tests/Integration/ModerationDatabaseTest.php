@@ -376,7 +376,7 @@ final class ModerationDatabaseTest extends DatabaseTestCase
         $session->set('user_id', $user->id);
         $session->save();
         $this->sessions->create(
-            $session->id(), $user->id, 'test-ip', 'test-ua',
+            $session->id(), $user->id, 'test-ip', $kernel->container()->get('hasher')->keyed('ua|'),
             $this->clock->now()->modify('+7 days'), $this->clock->now(),
         );
         $this->fxSessionIds[] = $session->id();

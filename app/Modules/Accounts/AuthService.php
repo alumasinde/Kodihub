@@ -19,18 +19,27 @@ use App\Shared\Support\Time;
 use DateTimeImmutable;
 
 /**
- * Passwordless login: a 6-digit code by SMS, then (for staff) a TOTP from an
- * authenticator app. Sessions are rows in `sessions`; the cookie only carries
- * the session id.
- *
- * Design §7: codes live 5 minutes, are stored as a keyed hash, allow 5 tries
- * then lock the phone for 30 minutes. Session ids regenerate at login.
+ * Two ways in (design §7):
+ *  - Caretakers and field agents: a 6-digit code by SMS (field agents then add an
+ *    authenticator code). Codes live 5 minutes, are stored as a keyed hash; 5 wrong
+ *    tries across all codes for a phone lock it for 30 minutes.
+ *  - Office staff (admin, moderator, editor): email + password, then an
+ *    authenticator code. Never by phone. Their accounts exist only through the
+ *    `staff:create` console command, which issues a one-time setup link.
+ * Sessions are rows in `sessions`; the cookie only carries the session id.
  */
 final class AuthService
 {
     /** Wrong passwords in a row before password sign-in locks; SMS sign-in stays open. */
     public const PASSWORD_MAX_ATTEMPTS = 5;
     public const PASSWORD_LOCKOUT = 1800;
+
+    /** SMS codes per phone: one a minute, five an hour (a database-side cap behind the rate limiter). */
+    public const SENDS_PER_MINUTE = 1;
+    public const SENDS_PER_HOUR = 5;
+
+    /** A staff setup link works for 48 hours, once. */
+    public const SETUP_LINK_TTL = 172800;
 
     public function __construct(
         private readonly UserRepository $users,
@@ -47,15 +56,28 @@ final class AuthService
         private readonly int $lockoutSeconds,
         private readonly int $idleStaff,
         private readonly int $idleCaretaker,
+        private readonly int $maxAgeStaff = 43200,
+        private readonly int $maxAgeCaretaker = 2592000,
     ) {
     }
 
-    /** Issues a new login code and queues the SMS. Throws AuthError::locked when locked. */
+    /**
+     * Issues a new login code and queues the SMS. Throws AuthError::locked when
+     * locked, AuthError::tooManySends past the per-phone cap.
+     *
+     * An office staff number gets no SMS: they sign in with email and password.
+     * The reply looks the same as for anyone else, so the form does not reveal
+     * which numbers belong to staff, and the code stored for it can never be used.
+     */
     public function requestCode(Phone $phone, Request $request): void
     {
         $now = $this->clock->now();
         if ($this->codes->lockedUntil($phone->e164(), $this->maxAttempts, $this->lockoutSeconds, $now) !== null) {
             throw AuthError::locked();
+        }
+        if ($this->codes->sentSince($phone->e164(), $now->modify('-60 seconds')) >= self::SENDS_PER_MINUTE
+            || $this->codes->sentSince($phone->e164(), $now->modify('-1 hour')) >= self::SENDS_PER_HOUR) {
+            throw AuthError::tooManySends();
         }
 
         $code = str_pad((string) random_int(0, 999_999), 6, '0', STR_PAD_LEFT);
@@ -69,6 +91,9 @@ final class AuthService
         );
 
         $known = $this->users->findByPhone($phone);
+        if ($known !== null && $known->isOfficeStaff()) {
+            return;
+        }
         $this->notifications->send(
             $known === null ? Recipient::phone($phone) : Recipient::user($known->id, $phone),
             'login_code',
@@ -77,47 +102,65 @@ final class AuthService
     }
 
     /**
-     * Checks a code. Success clears all codes for the phone; failure counts an
-     * attempt (5th failure locks the phone for 30 minutes).
+     * Checks a code. The live code row is locked while it is checked, so parallel
+     * guesses count one by one and a right code works exactly once. Success
+     * clears every code for the phone; a wrong one counts an attempt (5 across
+     * all codes in 30 minutes lock the phone).
      *
      * A phone without an account is a first-time signup: first and last name are
-     * required and the account starts as a probation caretaker.
+     * required (checked before the code, so a missing name never burns it) and
+     * the account starts as a probation caretaker. Office staff numbers never
+     * sign in here.
      */
     public function verify(Phone $phone, string $code, Request $request, string $firstName = '', string $lastName = ''): User
     {
         $now = $this->clock->now();
-        if ($this->codes->lockedUntil($phone->e164(), $this->maxAttempts, $this->lockoutSeconds, $now) !== null) {
-            throw AuthError::locked();
-        }
-
-        $latest = $this->codes->latestFor($phone->e164());
-        if ($latest === null) {
-            throw AuthError::badCode();
-        }
-
-        if (Time::fromDb((string) $latest['expires_at']) <= $now) {
-            throw AuthError::expired();
-        }
-
-        if (!$this->hasher->verify('login|' . $phone->e164() . '|' . $code, (string) $latest['code_hash'])) {
-            $this->codes->recordAttempt((int) $latest['id']);
-            throw AuthError::badCode();
-        }
-
         $user = $this->users->findByPhone($phone);
-        if ($user === null) {
-            $first = trim($firstName);
-            $last = trim($lastName);
-            if ($first === '' || $last === '' || mb_strlen($first) > 60 || mb_strlen($last) > 60) {
-                throw AuthError::namesRequired();
-            }
-
-            $user = $this->users->transaction(fn (): User => $this->signup($phone, $first, $last, $now));
+        $first = trim($firstName);
+        $last = trim($lastName);
+        if ($user === null && ($first === '' || $last === '' || mb_strlen($first) > 60 || mb_strlen($last) > 60)) {
+            throw AuthError::namesRequired();
+        }
+        if ($user !== null && $user->isOfficeStaff()) {
+            throw AuthError::badCode(); // no code was ever sent to it
         }
 
-        $this->codes->deleteFor($phone->e164());
+        $result = $this->codes->transaction(function () use ($phone, $code, $now): string {
+            $latest = $this->codes->latestForUpdate($phone->e164());
+            // Read after the row lock, so it sees every attempt committed before ours.
+            if ($this->codes->lockedUntil($phone->e164(), $this->maxAttempts, $this->lockoutSeconds, $now) !== null) {
+                return 'locked';
+            }
+            if ($latest === null) {
+                return 'bad';
+            }
+            if (Time::fromDb($latest['expires_at']) <= $now) {
+                return 'expired';
+            }
+            if (!$this->hasher->verify('login|' . $phone->e164() . '|' . $code, $latest['code_hash'])) {
+                $this->codes->recordAttempt($latest['id']);
+
+                return 'bad';
+            }
+            $this->codes->deleteFor($phone->e164());
+
+            return 'ok';
+        });
+
+        match ($result) {
+            'locked' => throw AuthError::locked(),
+            'expired' => throw AuthError::expired(),
+            'bad' => throw AuthError::badCode(),
+            default => null,
+        };
+
+        if ($user === null) {
+            // The code was consumed above, so only one of two parallel sign-ups gets here.
+            $user = $this->users->findByPhone($phone)
+                ?? $this->users->transaction(fn (): User => $this->signup($phone, $first, $last, $now));
+        }
         if ($user->isSuspended()) {
-            throw AuthError::locked();
+            throw AuthError::suspended();
         }
 
         $this->users->markPhoneVerified($user->id, $now);
@@ -167,11 +210,81 @@ final class AuthService
             $this->audit->record('user.password_locked', 'user', $user->publicId, [], AuditActor::fromRequest($request, $this->hasher, null));
             $this->notifications->send(Recipient::user($user->id, $user->phone), 'password_locked', []);
         }
-        if (!$ok || !$user->isStaff() || $user->isSuspended()) {
+        if (!$ok || !$user->isOfficeStaff() || $user->isSuspended()) {
             throw AuthError::badPassword();
         }
 
         return $user;
+    }
+
+    /**
+     * A one-time link for an office staff account to pick its own password
+     * (`staff:create`, `staff:reset`). Replaces any older link. Only a keyed hash
+     * of the token is stored; the token itself is returned once, to the console.
+     */
+    public function issueSetupLink(User $user, AuditActor $actor): string
+    {
+        if (!$user->isOfficeStaff()) {
+            throw AuthError::invalid('Only office staff accounts sign in with a password.');
+        }
+        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $now = $this->clock->now();
+        $this->users->setPasswordSetup($user->id, $this->setupHash($token), $now->modify('+' . self::SETUP_LINK_TTL . ' seconds'));
+        $this->audit->record('user.setup_link_issued', 'user', $user->publicId, [], $actor);
+
+        return $token;
+    }
+
+    /** The account behind a live setup link, for showing the page; null when unknown, used or expired. */
+    public function setupLinkUser(string $token): ?User
+    {
+        if (!self::isSetupToken($token)) {
+            return null;
+        }
+        $row = $this->users->passwordSetupFor($this->setupHash($token));
+        if ($row === null || Time::fromDb($row['expires_at']) <= $this->clock->now()) {
+            return null;
+        }
+        $user = $this->users->find($row['user_id']);
+
+        return $user !== null && $user->isOfficeStaff() && !$user->isSuspended() ? $user : null;
+    }
+
+    /**
+     * Sets the password from a setup link. The link is locked, checked and
+     * cleared in one transaction, so it works once. Every session of the account
+     * ends. The caller continues to the authenticator step; this alone signs nobody in.
+     */
+    public function completeSetup(string $token, string $password, string $confirm, Request $request): User
+    {
+        if (!self::isSetupToken($token)) {
+            throw AuthError::badSetupLink();
+        }
+        $now = $this->clock->now();
+
+        return $this->users->transaction(function () use ($token, $password, $confirm, $request, $now): User {
+            $row = $this->users->passwordSetupFor($this->setupHash($token), true);
+            $user = $row === null ? null : $this->users->find($row['user_id']);
+            if ($row === null || $user === null || Time::fromDb($row['expires_at']) <= $now || !$user->isOfficeStaff() || $user->isSuspended()) {
+                throw AuthError::badSetupLink();
+            }
+            $problem = Password::problem($password, (string) $user->email, $user->phone->e164(), $user->firstName, $user->lastName);
+            if ($problem !== null) {
+                throw AuthError::invalid($problem);
+            }
+            if (!hash_equals($password, $confirm)) {
+                throw AuthError::invalid('The two passwords do not match.');
+            }
+
+            $this->users->setPasswordHash($user->id, Password::hash($password), $user->id, $now);
+            $this->users->clearPasswordSetup($user->id);
+            $kicked = $this->sessions->deleteForUser($user->id);
+            $this->audit->record('user.password_set', 'user', $user->publicId, [
+                'via' => 'setup_link', 'sessions_killed' => $kicked,
+            ], AuditActor::fromRequest($request, $this->hasher, $user->id));
+
+            return $this->users->find($user->id) ?? $user;
+        });
     }
 
     /**
@@ -183,8 +296,8 @@ final class AuthService
      */
     public function updateCredentials(User $user, mixed $email, string $password, string $confirm, string $totp, Session $session, Request $request): string
     {
-        if (!$user->isStaff()) {
-            throw AuthError::invalid('Only staff accounts sign in with a password.');
+        if (!$user->isOfficeStaff()) {
+            throw AuthError::invalid('Only office staff accounts sign in with a password.');
         }
         $email = Password::normalizeEmail($email);
         if ($email === null) {
@@ -263,11 +376,16 @@ final class AuthService
         $this->audit->record('user.logged_in', 'user', $user->publicId, ['method' => $method], AuditActor::fromRequest($request, $this->hasher, $user->id));
     }
 
-    /** Staff second factor: checks the authenticator code against the sealed secret. */
+    /**
+     * Staff second factor: checks the authenticator code against the sealed
+     * secret. Each code works once: its time step must be newer than the last
+     * one accepted for this account (a replayed or shoulder-surfed code fails).
+     */
     public function verifyTotp(User $user, string $code, Request $request): void
     {
         $sealed = $this->users->totpSecret($user->id);
-        if ($sealed === null || !Totp::verify($this->box->open($sealed), $code, $this->clock->now()->getTimestamp())) {
+        $step = $sealed === null ? null : Totp::matchStep($this->box->open($sealed), $code, $this->clock->now()->getTimestamp());
+        if ($step === null || !$this->users->claimTotpStep($user->id, $step)) {
             throw AuthError::badTotp();
         }
     }
@@ -275,11 +393,13 @@ final class AuthService
     /** First-time staff enrollment: a fresh secret the user scans, then confirms once. */
     public function enrollTotp(User $user, string $secret, string $confirmation, Request $request): void
     {
-        if (!Totp::verify($secret, $confirmation, $this->clock->now()->getTimestamp())) {
+        $step = Totp::matchStep($secret, $confirmation, $this->clock->now()->getTimestamp());
+        if ($step === null) {
             throw AuthError::badTotp();
         }
 
         $this->users->setTotpSecret($user->id, $this->box->seal($secret), $this->clock->now());
+        $this->users->claimTotpStep($user->id, $step);
         $this->audit->record('user.totp_enrolled', 'user', $user->publicId, [], AuditActor::fromRequest($request, $this->hasher, $user->id));
     }
 
@@ -311,10 +431,46 @@ final class AuthService
         return $fresh ?? $user;
     }
 
+    /**
+     * Whether a stored session may still be used. Beyond the idle timeout:
+     *  - an absolute age (12 h staff, 30 days others), so a stolen cookie that is
+     *    kept warm still dies;
+     *  - staff sessions are bound to the browser that signed in (user-agent hash):
+     *    a staff cookie replayed from another browser is dropped.
+     *
+     * @param array{last_seen_at: string, expires_at: string, created_at: string, user_agent_hash: string} $row
+     */
+    public function sessionIsValid(User $user, array $row, Request $request): bool
+    {
+        $now = $this->clock->now();
+        $idle = $this->idleSeconds($user);
+        $maxAge = $user->isStaff() ? $this->maxAgeStaff : $this->maxAgeCaretaker;
+
+        if (Time::fromDb($row['last_seen_at']) < $now->modify("-{$idle} seconds")
+            || Time::fromDb($row['expires_at']) <= $now
+            || Time::fromDb($row['created_at']) < $now->modify("-{$maxAge} seconds")) {
+            return false;
+        }
+
+        return !$user->isStaff()
+            || hash_equals($row['user_agent_hash'], $this->hasher->keyed('ua|' . (string) $request->header('User-Agent')));
+    }
+
     /** Seconds a session may be idle before it expires: 30 min staff, 7 days otherwise. */
     public function idleSeconds(User $user): int
     {
         return $user->isStaff() ? $this->idleStaff : $this->idleCaretaker;
+    }
+
+    private function setupHash(string $token): string
+    {
+        return $this->hasher->keyed('setup|' . $token);
+    }
+
+    /** 32 random bytes, base64url: anything else is not worth a database lookup. */
+    private static function isSetupToken(string $token): bool
+    {
+        return preg_match('/^[A-Za-z0-9_-]{43}$/', $token) === 1;
     }
 
     private function auditLogout(Session $session, Request $request): void

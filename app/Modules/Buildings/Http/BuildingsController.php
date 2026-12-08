@@ -45,10 +45,12 @@ final class BuildingsController
     public function index(Request $request, array $vars): Response
     {
         $user = $this->user($request);
+        $units = $this->buildings->unitCounts($user->id);
         $rows = array_map(
             fn (Building $b): array => [
                 'building' => $b,
                 'distances' => $this->buildings->placeDistances($b->id),
+                'units' => $units[$b->id] ?? ['open' => 0, 'closed' => 0],
             ],
             $this->buildings->forCaretaker($user->id),
         );

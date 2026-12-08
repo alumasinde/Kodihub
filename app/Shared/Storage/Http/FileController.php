@@ -11,7 +11,7 @@ use App\Shared\Storage\FileNotFound;
 use App\Shared\Storage\StorageManager;
 
 /**
- * GET /files/{key} for the local and MySQL drivers (S3 is served by the CDN).
+ * GET /files/{key} for the local and MySQL drivers (R2 photos are served from R2_PUBLIC_URL).
  * Only processed photos are served, never incoming/ files: those are unchecked user bytes.
  * Keys never change content, so responses are cached for a year.
  */
@@ -42,8 +42,8 @@ final class FileController
         }
 
         foreach ($this->storage->codes() as $code) {
-            if ($code === 's3') {
-                continue;
+            if (!in_array($code, ['local', 'mysql'], true)) {
+                continue; // served by their own domain, never proxied through PHP
             }
             try {
                 $data = $this->storage->driver($code)->get($key);

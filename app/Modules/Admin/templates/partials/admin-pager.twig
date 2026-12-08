@@ -1,0 +1,13 @@
+{# "Showing 26–50 of 312" with Previous/Next, keeping the filters in the URL. #}
+{% set first = (page - 1) * per_page + 1 %}
+<nav class="pager" aria-label="Pages">
+    <span class="muted">Showing {{ first|number_format }}–{{ (first + shown - 1)|number_format }} of {{ total|number_format }}</span>
+    <span class="pager__links">
+        {% if page > 1 %}
+            <a class="btn btn--ghost btn--sm" rel="prev" href="{{ base }}?{{ filters|filter(f => f)|merge({page: page - 1})|url_encode }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
+        {% endif %}
+        {% if has_more %}
+            <a class="btn btn--ghost btn--sm" rel="next" href="{{ base }}?{{ filters|filter(f => f)|merge({page: page + 1})|url_encode }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
+        {% endif %}
+    </span>
+</nav>

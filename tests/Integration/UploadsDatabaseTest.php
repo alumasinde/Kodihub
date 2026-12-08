@@ -17,6 +17,7 @@ use App\Shared\Storage\Uploads\UploadService;
 use App\Shared\Support\FrozenClock;
 use App\Shared\Support\PublicId;
 use App\Tests\Fakes\ExifJpeg;
+use App\Tests\Fakes\FakeDirectStorage;
 use PDO;
 
 /** Database work is rolled back; files go to a temp directory that is removed afterwards. */
@@ -259,5 +260,49 @@ final class UploadsDatabaseTest extends DatabaseTestCase
             static fn (mixed $v): mixed => is_numeric($v) ? (int) $v : $v,
             (array) $stmt->fetch(PDO::FETCH_ASSOC),
         ));
+    }
+
+    /** R2 (design §7): the browser PUTs to the bucket itself; the server signs exactly what was declared and checks what arrived. */
+    public function testDirectUploadSignsTheDeclaredFileAndChecksWhatArrived(): void
+    {
+        $r2 = new FakeDirectStorage();
+        $service = $this->service($r2);
+        $jpeg = ExifJpeg::make(800, 600);
+
+        $this->expectUploadError(422, fn () => $service->sign($this->owner));
+        $this->expectUploadError(422, fn () => $service->sign($this->owner, 9 * 1048576, 'image/jpeg'));
+        $this->expectUploadError(422, fn () => $service->sign($this->owner, 100, 'image/svg+xml'));
+
+        $upload = $service->sign($this->owner, strlen($jpeg), 'image/jpeg');
+        self::assertSame(['r2', strlen($jpeg), 'image/jpeg'], [$upload->driver, $upload->declaredBytes, $upload->declaredMime]);
+        $target = $service->target($upload);
+        self::assertTrue($target['direct']);
+        self::assertSame('PUT', $target['method']);
+        self::assertSame([['key' => $upload->incomingKey, 'mime' => 'image/jpeg', 'bytes' => strlen($jpeg), 'ttl' => 300]], $r2->presigned);
+
+        $this->expectUploadError(409, fn () => $service->receive($this->owner, $upload->publicId, $this->file($jpeg)));
+        $this->expectUploadError(409, fn () => $service->complete($this->owner, $upload->publicId));
+
+        $r2->browserPut($upload->incomingKey, $jpeg, 'image/jpeg');
+        self::assertSame('processing', $service->complete($this->owner, $upload->publicId)->status);
+        self::assertSame('processing', $service->complete($this->owner, $upload->publicId)->status, 'double-click is harmless');
+        $service->process($upload->publicId);
+        $done = $service->status($this->owner, $upload->publicId);
+        self::assertSame('ready', $done->status);
+        self::assertSame('https://files.test/photos/' . $upload->publicId . '.webp', $service->url($done, (string) $done->resultKey));
+        self::assertFalse($r2->has($upload->incomingKey));
+
+        // Something other than what was signed in the bucket: deleted, failed, audited.
+        $other = $service->sign($this->owner, strlen($jpeg), 'image/jpeg');
+        $r2->browserPut($other->incomingKey, $jpeg . 'extra', 'image/jpeg');
+        $this->expectUploadError(422, fn () => $service->complete($this->owner, $other->publicId));
+        self::assertFalse($r2->has($other->incomingKey));
+        self::assertSame('failed', $service->status($this->owner, $other->publicId)->status);
+
+        // Too late to complete.
+        $late = $service->sign($this->owner, strlen($jpeg), 'image/jpeg');
+        $r2->browserPut($late->incomingKey, $jpeg, 'image/jpeg');
+        $this->clock->advance('+16 minutes');
+        $this->expectUploadError(410, fn () => $service->complete($this->owner, $late->publicId));
     }
 }

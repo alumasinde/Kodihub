@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Accounts;
 
 use App\Shared\Support\Time;
+use App\Shared\Support\Transactional;
 use Closure;
 use DateTimeImmutable;
 use PDO;
@@ -18,6 +19,8 @@ use PDO;
  */
 final class LoginCodeRepository
 {
+    use Transactional;
+
     /** @param PDO|Closure(): PDO $db */
     public function __construct(
         private PDO|Closure $db,
@@ -61,17 +64,60 @@ final class LoginCodeRepository
         ];
     }
 
-    /** Whether the phone is currently locked (too many wrong tries recently). */
+    /**
+     * Whether the phone is locked: $maxAttempts wrong tries across ALL codes sent
+     * to it in the last $lockoutSeconds. Counting per phone, not per code, means
+     * asking for a fresh code does not hand out fresh guesses. The lock lifts
+     * $lockoutSeconds after the newest code that took a wrong try.
+     */
     public function lockedUntil(string $phoneE164, int $maxAttempts, int $lockoutSeconds, DateTimeImmutable $now): ?DateTimeImmutable
     {
-        $latest = $this->latestFor($phoneE164);
-        if ($latest === null || (int) $latest['attempts'] < $maxAttempts) {
+        $stmt = $this->db()->prepare(
+            'SELECT COALESCE(SUM(attempts), 0), MAX(CASE WHEN attempts > 0 THEN created_at END) FROM login_codes
+             WHERE phone_e164 = :phone AND created_at > :since'
+        );
+        $stmt->execute(['phone' => $phoneE164, 'since' => Time::toDb($now->modify("-{$lockoutSeconds} seconds"))]);
+        [$attempts, $lastFailed] = $stmt->fetch(PDO::FETCH_NUM) ?: [0, null];
+        if ((int) $attempts < $maxAttempts || $lastFailed === null) {
             return null;
         }
 
-        $until = Time::fromDb((string) $latest['created_at'])->getTimestamp() + $lockoutSeconds;
+        $until = Time::fromDb((string) $lastFailed)->getTimestamp() + $lockoutSeconds;
 
         return $until > $now->getTimestamp() ? (new DateTimeImmutable())->setTimestamp($until) : null;
+    }
+
+    /**
+     * The live code, locked FOR UPDATE inside the caller's transaction: parallel
+     * guesses for one phone queue up, so each counts and a code is used once.
+     *
+     * @return array{id: int, code_hash: string, expires_at: string, attempts: int, created_at: string}|null
+     */
+    public function latestForUpdate(string $phoneE164): ?array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT id, code_hash, expires_at, attempts, created_at FROM login_codes
+             WHERE phone_e164 = :phone ORDER BY id DESC LIMIT 1 FOR UPDATE'
+        );
+        $stmt->execute(['phone' => $phoneE164]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? [
+            'id' => (int) $row['id'],
+            'code_hash' => (string) $row['code_hash'],
+            'expires_at' => (string) $row['expires_at'],
+            'attempts' => (int) $row['attempts'],
+            'created_at' => (string) $row['created_at'],
+        ] : null;
+    }
+
+    /** Codes sent to the phone since $since (a second, database-side cap on SMS sends). */
+    public function sentSince(string $phoneE164, DateTimeImmutable $since): int
+    {
+        $stmt = $this->db()->prepare('SELECT COUNT(*) FROM login_codes WHERE phone_e164 = :phone AND created_at > :since');
+        $stmt->execute(['phone' => $phoneE164, 'since' => Time::toDb($since)]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     public function recordAttempt(int $id): void

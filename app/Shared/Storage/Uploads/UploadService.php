@@ -8,6 +8,7 @@ use App\Core\Http\UploadedFile;
 use App\Shared\Audit\AuditActor;
 use App\Shared\Audit\AuditLogger;
 use App\Shared\Queue\Queue;
+use App\Shared\Storage\DirectUploads;
 use App\Shared\Storage\FileNotFound;
 use App\Shared\Storage\Image\ImageProcessor;
 use App\Shared\Storage\Image\ImageRejected;
@@ -21,8 +22,9 @@ use Throwable;
 /**
  * Photo uploads (design §7), the same four steps for every driver:
  *   sign      -> an upload session with a random incoming/ key, valid for a few minutes
- *   send file -> local/MySQL: POST to /uploads/{id}/file (S3 later: straight to the bucket)
- *   complete  -> queues ProcessPhoto
+ *   send file -> local/MySQL: POST to /uploads/{id}/file; R2: a presigned PUT straight to the
+ *                private incoming bucket, signed for the declared size and type
+ *   complete  -> R2: checks the stored object against what was declared; then queues ProcessPhoto
  *   process   -> worker re-encodes to WebP under photos/, deletes the incoming file
  * The incoming file is never served: only processed photos/ keys are.
  */
@@ -40,11 +42,30 @@ final class UploadService
         private readonly Clock $clock,
         private readonly int $ttlSeconds = 300,
         private readonly int $maxOpen = 20,
+        private readonly int $maxBytes = 8388608,
+        /** @var list<string> */
+        private readonly array $mimes = ['image/jpeg', 'image/png', 'image/webp'],
     ) {
     }
 
-    public function sign(UploadOwner $owner): Upload
+    /**
+     * @param int|null    $bytes The file's size, as the browser reports it (required for direct uploads).
+     * @param string|null $mime  The file's type, as the browser reports it (required for direct uploads).
+     */
+    public function sign(UploadOwner $owner, ?int $bytes = null, ?string $mime = null): Upload
     {
+        $storage = $this->storage->default();
+        $direct = $storage instanceof DirectUploads;
+        if ($direct || $bytes !== null || $mime !== null) {
+            // Checked here too for PHP drivers: an early, clear answer before any bytes are sent.
+            if ($bytes === null || $bytes < 1 || $bytes > $this->maxBytes) {
+                throw UploadError::rejected($bytes === null || $bytes < 1 ? 'The photo is empty.' : 'The file is too large.');
+            }
+            if ($mime === null || !in_array($mime, $this->mimes, true)) {
+                throw UploadError::rejected('Only JPEG, PNG and WebP photos are accepted.');
+            }
+        }
+
         $now = $this->clock->now();
         if ($this->repo->countOpen($owner, $now->modify('-24 hours')) >= $this->maxOpen) {
             throw UploadError::tooMany("You have {$this->maxOpen} photos waiting. Add them to a listing or wait a day.");
@@ -54,10 +75,30 @@ final class UploadService
             $this->ids->generate(),
             $owner,
             StorageKey::incoming(),
-            $this->storage->default()->driver(),
+            $storage->driver(),
             $now->modify("+{$this->ttlSeconds} seconds"),
             $now,
+            $bytes,
+            $mime,
         );
+    }
+
+    /**
+     * Where the browser sends the file: a presigned PUT for R2 (no cookies or CSRF token go to
+     * Cloudflare), else our own multipart endpoint.
+     *
+     * @return array{method: string, url: string, headers: array<string, string>, field?: string, direct: bool}
+     */
+    public function target(Upload $upload): array
+    {
+        $storage = $this->storage->driver($upload->driver);
+        if ($storage instanceof DirectUploads && $upload->declaredBytes !== null && $upload->declaredMime !== null) {
+            $ttl = max(1, $upload->expiresAt->getTimestamp() - $this->clock->now()->getTimestamp());
+
+            return $storage->presignPut($upload->incomingKey, $upload->declaredMime, $upload->declaredBytes, $ttl) + ['direct' => true];
+        }
+
+        return ['method' => 'POST', 'url' => '/uploads/' . $upload->publicId . '/file', 'headers' => [], 'field' => 'file', 'direct' => false];
     }
 
     /** Local and MySQL drivers: the file comes through PHP and is checked before it is stored. */
@@ -66,6 +107,9 @@ final class UploadService
         $upload = $this->owned($owner, $publicId);
         if ($upload->status !== 'pending') {
             throw UploadError::conflict('A file was already sent for this upload.');
+        }
+        if ($this->storage->driver($upload->driver) instanceof DirectUploads) {
+            throw UploadError::conflict('This upload goes straight to storage, not through this server.');
         }
         if ($this->clock->now() > $upload->expiresAt) {
             throw UploadError::expired();
@@ -106,6 +150,9 @@ final class UploadService
         if (in_array($upload->status, ['processing', 'ready'], true)) {
             return $upload; // a double-click; nothing to do
         }
+        if ($upload->status === 'pending' && $this->storage->driver($upload->driver) instanceof DirectUploads) {
+            $upload = $this->arrived($upload);
+        }
         if ($upload->status !== 'uploaded') {
             throw UploadError::conflict('Send the file before completing the upload.');
         }
@@ -117,6 +164,36 @@ final class UploadService
         });
 
         return $this->status($owner, $publicId);
+    }
+
+    /**
+     * R2: the browser says the PUT finished. Trust nothing: the object must be in the incoming
+     * bucket with the declared size and type (R2 already enforced both on the signed PUT).
+     */
+    private function arrived(Upload $upload): Upload
+    {
+        $storage = $this->storage->driver($upload->driver);
+        assert($storage instanceof DirectUploads);
+        if ($this->clock->now() > $upload->expiresAt->modify('+10 minutes')) {
+            throw UploadError::expired();
+        }
+
+        $stored = $storage->head($upload->incomingKey);
+        if ($stored === null) {
+            throw UploadError::conflict('Send the file before completing the upload.');
+        }
+        if ($stored['bytes'] < 1 || $stored['bytes'] > $this->maxBytes || $stored['bytes'] !== $upload->declaredBytes
+            || $stored['mime'] !== $upload->declaredMime) {
+            $this->storage->driver($upload->driver)->delete($upload->incomingKey);
+            $this->reject($upload, 'The uploaded file does not match what was signed.');
+            throw UploadError::rejected('The photo did not arrive as expected. Try again.');
+        }
+
+        $this->repo->markUploaded($upload->id, $this->clock->now()); // a parallel complete may win: fine
+        $fresh = $this->repo->find($upload->publicId);
+        assert($fresh !== null);
+
+        return $fresh;
     }
 
     public function status(UploadOwner $owner, string $publicId): Upload

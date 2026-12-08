@@ -3,79 +3,56 @@
 {% block title %}Audit log · {{ app.name }}{% endblock %}
 
 {% block content %}
-<main class="page">
-    <div class="section-head">
+<main class="page page--wide">
+    <header class="page-head">
         <div>
-            <h1 class="u-flush-head">Audit log</h1>
-            <p class="muted">Append-only — every status change, role change and staff action. {{ total }} entr{{ total == 1 ? 'y' : 'ies' }} match.</p>
+            <p class="page-head__eyebrow">Administration</p>
+            <h1>Audit log</h1>
+            <p class="muted">Append-only record of every sign-in, status change, role change and staff action · {{ total|number_format }} entr{{ total == 1 ? 'y' : 'ies' }}{{ filters|filter(f => f)|length > 0 ? ' match' : '' }}.</p>
         </div>
-        <a class="btn btn--ghost" href="/admin">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Back office</a>
-    </div>
+    </header>
 
-    <form method="get" action="/admin/audit" class="card u-pad">
-        <div class="u-row u-gap">
-            <div class="field u-grow">
-                <label for="f-action">Action</label>
-                <input id="f-action" name="action" value="{{ filters.action|default('') }}" placeholder="e.g. suspended or listing.">
-            </div>
-            <div class="field">
-                <label for="f-etype">Entity</label>
-                <select id="f-etype" name="entity_type">
-                    <option value="">Any</option>
-                    {% for t in entity_types %}
-                        <option value="{{ t }}" {% if filters.entity_type|default('') == t %}selected{% endif %}>{{ t }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="field">
-                <label for="f-eid">Entity id</label>
-                <input id="f-eid" name="entity_id" value="{{ filters.entity_id|default('') }}" placeholder="public id or number">
-            </div>
-            <div class="field">
-                <label for="f-actor">Actor</label>
-                <input id="f-actor" name="actor" value="{{ filters.actor|default('') }}" placeholder="name or user id">
-            </div>
-        </div>
-        <button class="btn" type="submit">{% include 'components/icon.twig' with { name: 'search' } only %} Filter</button>
+    <form method="get" action="/admin/audit" class="filter-bar" role="search" aria-label="Filter audit entries">
+        <label class="filter-bar__search">
+            <span class="visually-hidden">Action</span>
+            {% include 'components/icon.twig' with { name: 'search' } only %}
+            <input name="action" type="search" value="{{ filters.action|default('') }}" placeholder="Action, e.g. suspended or listing." autocomplete="off" maxlength="100">
+        </label>
+        <label>
+            <span class="visually-hidden">Entity type</span>
+            <select name="entity_type">
+                <option value="">All entities</option>
+                {% for t in entity_types %}
+                    <option value="{{ t }}" {% if filters.entity_type|default('') == t %}selected{% endif %}>{{ t|replace({'_': ' '})|capitalize }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>
+            <span class="visually-hidden">Entity id</span>
+            <input name="entity_id" value="{{ filters.entity_id|default('') }}" placeholder="Entity id" autocomplete="off" maxlength="100" class="filter-bar__narrow">
+        </label>
+        <label>
+            <span class="visually-hidden">Actor</span>
+            <input name="actor" value="{{ filters.actor|default('') }}" placeholder="Actor name or id" autocomplete="off" maxlength="100" class="filter-bar__narrow">
+        </label>
+        {% if filters.user is defined %}
+            <input type="hidden" name="user" value="{{ filters.user }}">
+            <a class="pill pill--filter" href="/admin/users/{{ filters.user|url_encode }}" title="By or about this account">Account {{ filters.user|slice(0, 8) }}…</a>
+        {% endif %}
+        <button class="btn btn--sm" type="submit">Apply</button>
+        {% if filters|filter(f => f)|length > 0 %}
+            <a class="btn btn--ghost btn--sm" href="/admin/audit">Clear</a>
+        {% endif %}
     </form>
 
     {% if rows is empty %}
-        <div class="empty-state u-mt-4">
+        <div class="panel panel__empty">
             {% include 'components/icon.twig' with { name: 'file-text' } only %}
             <p>No audit entries match.</p>
         </div>
     {% else %}
-        <div class="u-stack u-mt-4">
-            {% for row in rows %}
-                <article class="card u-pad">
-                    <div class="u-row">
-                        <div class="u-grow">
-                            <b>{{ row.actor_name ?: 'system' }}</b>
-                            <span class="mono">{{ row.action }}</span>
-                            <span class="muted"> · {{ row.entity_type }}{% if row.entity_id %}:{{ row.entity_id }}{% endif %}</span>
-                            <p class="card__meta">{{ row.created_at|date('j M Y H:i:s') }} UTC</p>
-                            {% for key, change in row.changes %}
-                                <p class="card__meta">
-                                    {{ key }}:
-                                    {% if change is iterable %}{{ change.from is defined ? (change.from|default('—')|json_encode) : '—' }} → {{ change.to is defined ? (change.to|default('—')|json_encode) : '—' }}{% else %}{{ change|json_encode }}{% endif %}
-                                </p>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </article>
-            {% endfor %}
-        </div>
-
-        {% if page > 1 or has_more %}
-            <nav class="u-row u-mt-4" aria-label="Pages">
-                {% if page > 1 %}
-                    <a class="btn btn--ghost btn--sm" href="/admin/audit?{{ filters|merge({page: page - 1})|url_encode }}">{% include 'components/icon.twig' with { name: 'arrow-left' } only %} Previous</a>
-                {% endif %}
-                {% if has_more %}
-                    <a class="btn btn--ghost btn--sm u-ml-auto" href="/admin/audit?{{ filters|merge({page: page + 1})|url_encode }}">Next {% include 'components/icon.twig' with { name: 'arrow-right' } only %}</a>
-                {% endif %}
-            </nav>
-        {% endif %}
+        {% include 'partials/admin-audit-table.twig' with { rows: rows, caption: 'Audit entries, newest first' } only %}
+        {% include 'partials/admin-pager.twig' with { base: '/admin/audit', filters: filters, page: page, has_more: has_more, total: total, shown: rows|length, per_page: per_page|default(25) } only %}
     {% endif %}
 </main>
 {% endblock %}

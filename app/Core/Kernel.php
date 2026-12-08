@@ -56,6 +56,11 @@ final class Kernel
         if ($this->config->bool('app.debug')) {
             error_reporting(E_ALL);
             ini_set('display_errors', '1');
+        } else {
+            // Never trust the server's php.ini: no traces, paths or SQL in a response.
+            ini_set('display_errors', '0');
+            ini_set('display_startup_errors', '0');
+            ini_set('log_errors', '1');
         }
 
         $this->container = new Container();

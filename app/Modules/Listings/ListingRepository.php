@@ -308,6 +308,50 @@ final class ListingRepository
         return $listing;
     }
 
+    /** Rewrite the editable fields; building, status and verification stamps are untouched. */
+    public function update(Listing $listing, int $categoryId, ListingData $data, int $actorId, DateTimeImmutable $now): Listing
+    {
+        $this->db()->prepare(
+            'UPDATE listings SET
+                category_id = :category,
+                floor = :floor,
+                rent = :rent,
+                deposit_months = :deposit_months,
+                water_deposit = :water_deposit,
+                power_deposit = :power_deposit,
+                agent_fee = :agent_fee,
+                viewing_fee = :viewing_fee,
+                power_type_id = :power_type,
+                has_three_phase = :three_phase,
+                frontage_m = :frontage,
+                description = :description,
+                updated_at = :now,
+                updated_by = :actor
+             WHERE id = :id'
+        )->execute([
+            'category' => $categoryId,
+            'floor' => $data->floor,
+            'rent' => $data->rent,
+            'deposit_months' => $data->depositMonths,
+            'water_deposit' => $data->waterDeposit,
+            'power_deposit' => $data->powerDeposit,
+            'agent_fee' => $data->agentFee,
+            'viewing_fee' => $data->viewingFee,
+            'power_type' => $data->powerTypeId,
+            'three_phase' => $data->hasThreePhase ? 1 : 0,
+            'frontage' => $data->frontageM,
+            'description' => $data->description,
+            'now' => Time::toDb($now),
+            'actor' => $actorId,
+            'id' => $listing->id,
+        ]);
+
+        $fresh = $this->find($listing->id);
+        assert($fresh instanceof Listing);
+
+        return $fresh;
+    }
+
     /** Attach one processed upload as a photo (storage_key = the upload's result key). */
     public function addPhoto(int $listingId, int $storageDriverId, string $storageKey, ?int $width, ?int $height, ?int $bytes, ?string $phashHex, ?float $gpsLat, ?float $gpsLng, int $sortOrder, DateTimeImmutable $now): void
     {
@@ -333,6 +377,40 @@ final class ListingRepository
             'sort' => $sortOrder,
             'now' => Time::toDb($now),
         ] + ($phashHex !== null ? ['phash' => $phashHex] : []));
+    }
+
+    /**
+     * Photo rows for the edit form (id is what remove_photos[] posts back).
+     *
+     * @return list<array{id: int, storage_key: string}>
+     */
+    public function photosForEdit(int $listingId): array
+    {
+        $stmt = $this->db()->prepare('SELECT id, storage_key FROM listing_photos WHERE listing_id = :id ORDER BY sort_order, id');
+        $stmt->execute(['id' => $listingId]);
+
+        return array_values(array_map(
+            static fn (array $r): array => ['id' => (int) $r['id'], 'storage_key' => (string) $r['storage_key']],
+            $stmt->fetchAll(PDO::FETCH_ASSOC),
+        ));
+    }
+
+    /**
+     * Drop the ticked photos. Ids are bound to the listing so a forged id cannot
+     * strip photos off someone else's unit. Returns how many rows went.
+     *
+     * @param list<int> $photoIds
+     */
+    public function removePhotos(int $listingId, array $photoIds): int
+    {
+        if ($photoIds === []) {
+            return 0;
+        }
+        $in = implode(',', array_unique(array_map('intval', $photoIds)));
+        $stmt = $this->db()->prepare('DELETE FROM listing_photos WHERE listing_id = :id AND id IN (' . $in . ')');
+        $stmt->execute(['id' => $listingId]);
+
+        return $stmt->rowCount();
     }
 
     /**

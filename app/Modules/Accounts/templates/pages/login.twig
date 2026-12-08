@@ -5,7 +5,7 @@
 {% block body %}
 <main class="page u-page-sm">
     <h1>Sign in</h1>
-    <p class="muted">We will text you a 6-digit code. No password needed.</p>
+    <p class="muted">For caretakers and field agents. We text you a 6-digit code; no password needed.</p>
 
     {% if error is defined and error %}
         {% include 'components/toast.twig' with { tone: 'err', message: error } only %}
@@ -35,6 +35,6 @@
         <button class="btn" type="submit">Text me the code</button>
     </form>
 
-    <p class="muted u-mt-4">Staff? <a href="/login/password?next={{ next|default('/')|url_encode }}">Sign in with email and password</a>.</p>
+    <p class="muted u-mt-4">Admin, review or content staff? <a href="/login/password?next={{ next|default('/')|url_encode }}">Sign in with email and password</a>.</p>
 </main>
 {% endblock %}

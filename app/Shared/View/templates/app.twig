@@ -28,6 +28,9 @@
         {% if nav %}
             <nav class="app-side" aria-label="{{ nav.label }} workspace">
                 {% for item in nav.items %}
+                    {% if item.group and (loop.first or nav.items[loop.index0 - 1].group != item.group) %}
+                        <p class="app-side__group">{{ item.group }}</p>
+                    {% endif %}
                     <a class="app-side__link" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>
                         {% include 'components/icon.twig' with { name: item.icon } only %}
                         <span>{{ item.label }}</span>
@@ -41,14 +44,36 @@
         </div>
     </div>
     {% if nav %}
+        {# Phones: the first sections as tabs; anything that does not fit goes under "More". #}
+        {% set extra = nav.items|filter(i => not i.tab) %}
         <nav class="app-tabs" aria-label="{{ nav.label }} workspace, short">
-            {% for item in nav.items|filter(i => i.tab) %}
+            {% for item in nav.items|filter(i => i.tab and (extra is empty or i.key != 'account')) %}
                 <a class="app-tabs__link{% if item.key == 'post' %} app-tabs__link--primary{% endif %}" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>
                     {% include 'components/icon.twig' with { name: item.icon } only %}
                     <span>{{ item.key == 'post' ? 'Post' : (item.label|split(' ')|first) }}</span>
                     {% if item.badge > 0 %}<span class="app-badge">{{ item.badge }}</span>{% endif %}
                 </a>
             {% endfor %}
+            {% if extra is not empty %}
+                {% set more = nav.items|filter(i => not i.tab or i.key == 'account') %}
+                {% set more_badge = more|reduce((sum, i) => sum + i.badge, 0) %}
+                <details class="app-tabs__more">
+                    <summary class="app-tabs__link" {% if more|filter(i => i.active) is not empty %}aria-current="page"{% endif %}>
+                        {% include 'components/icon.twig' with { name: 'menu' } only %}
+                        <span>More</span>
+                        {% if more_badge > 0 %}<span class="app-badge">{{ more_badge }}</span>{% endif %}
+                    </summary>
+                    <div class="app-tabs__sheet">
+                        {% for item in more %}
+                            <a class="app-side__link" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>
+                                {% include 'components/icon.twig' with { name: item.icon } only %}
+                                <span>{{ item.label }}</span>
+                                {% if item.badge > 0 %}<span class="app-badge">{{ item.badge }}</span>{% endif %}
+                            </a>
+                        {% endfor %}
+                    </div>
+                </details>
+            {% endif %}
         </nav>
     {% endif %}
 {% endblock %}

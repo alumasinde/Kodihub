@@ -80,8 +80,8 @@ final class SecurityController
     {
         $user = $request->attribute('user');
         assert($user instanceof User);
-        if (!$user->isStaff()) {
-            throw HttpException::forbidden('Only staff accounts sign in with a password. Caretakers use the SMS code.');
+        if (!$user->isOfficeStaff()) {
+            throw HttpException::forbidden('Only office staff sign in with a password. Caretakers and field agents use the SMS code.');
         }
 
         return $user;

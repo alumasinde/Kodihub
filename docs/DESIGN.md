@@ -66,15 +66,15 @@ SMS_KEYWORD=KODI
 | Routing | `nikic/fast-route` (cached route table) |
 | Config | `vlucas/phpdotenv` |
 | Database | MySQL 8 / MariaDB 10.6+ via PDO (no ORM) |
-| Files | `aws/aws-sdk-php` for the S3 driver; MySQL BLOB driver as the alternative |
+| Files | Cloudflare R2 (S3-compatible API, signed in-house with SigV4, no SDK); MySQL BLOB and local disk drivers as alternatives |
 | Cache / rate limiting | Redis via the phpredis extension (no Composer package) |
 | Queue | MySQL `jobs` table with `SELECT … FOR UPDATE SKIP LOCKED` |
 | SMS | Africa's Talking (two-way), behind the Notifications module |
 | WhatsApp | Meta WhatsApp Cloud API, direct (Phase 2) |
-| Email | Amazon SES |
+| Email | Not chosen yet (not AWS SES); nothing sends email today |
 | Bot check | Cloudflare Turnstile (HTTP call, no package) |
 | Map | Leaflet + MapTiler tiles (OpenStreetMap data); public OSM tiles in development only |
-| Hosting | AWS `af-south-1`: EC2 (Nginx + PHP-FPM), RDS MariaDB, ElastiCache Redis, S3 + CloudFront, SES; Cloudflare in front |
+| Hosting | AWS `af-south-1`: EC2 (Nginx + PHP-FPM), RDS MariaDB, ElastiCache Redis; files on Cloudflare R2; Cloudflare in front *(hosting to be revisited: no longer tied to AWS)* |
 | Dependency container | Home-made, explicit factories in `config/services.php` (no autowiring) |
 | Quality | PHPStan level 8, PHPUnit, `composer audit` in CI |
 
@@ -97,7 +97,7 @@ app/
     Security/             # Csrf, RateLimiter, SecurityHeaders, TrustedProxy, Hasher, Turnstile
   Shared/
     Lookups/              # LookupRepository, LookupService (cached)
-    Storage/              # Storage interface, S3/MySQL/Local drivers, PresignedUpload, ImageProcessor
+    Storage/              # Storage interface, R2/MySQL/Local drivers, SigV4, ImageProcessor
     Notifications/        # SMS, WhatsApp, email: channels, gateways, webhooks (§9)
     Queue/                # Job, JobRepository, Worker
     Audit/                # AuditLogger
@@ -275,7 +275,7 @@ CREATE TABLE listing_statuses (
 | `renewal_channels` | sms, link |
 | `renewal_answers` | vacant, taken |
 | `report_reasons` | taken, viewing_fee, fake_photos, wrong_price, scam |
-| `storage_drivers` | s3, mysql, local |
+| `storage_drivers` | r2, mysql, local (s3: unused, kept for old rows) |
 | `upload_statuses` | pending, uploaded, processing, ready, failed |
 | `area_levels` | county, town ("Town / area": also Nairobi areas such as Westlands), estate |
 | `roles` / `permissions` | caretaker, owner, agent, field_agent, moderator, admin / `listing.create`, `listing.verify`… |
@@ -328,59 +328,97 @@ In code, rows are referenced by `code` through constants (e.g. `ListingStatus::A
 
 ---
 
-## 7. File storage (S3 or MySQL, switchable)
+## 7. File storage (Cloudflare R2, MySQL or local disk, switchable)
 
 ```php
 interface Storage
 {
+    public function driver(): string;                 // r2 | mysql | local
     public function put(string $key, string $contents, string $mime): void;
-    public function get(string $key): string;
-    public function url(string $key): string;   // S3: CDN or signed URL; MySQL: /files/{key}
+    public function get(string $key): string;          // throws FileNotFound
+    public function has(string $key): bool;
+    public function url(string $key): string;          // R2: the public photo domain; MySQL/local: /files/{key}
     public function delete(string $key): void;
+}
+
+interface DirectUploads                               // R2 only: the browser sends the file itself
+{
+    public function presignPut(string $key, string $mime, int $bytes, int $ttl): array; // {url, headers}
+    public function head(string $key): ?array;         // {bytes, mime} or null when missing
 }
 ```
 
 ```
-STORAGE_DRIVER=s3        # s3 | mysql | local
-S3_BUCKET=  S3_REGION=af-south-1  S3_KEY=  S3_SECRET=  S3_CDN_URL=
+STORAGE_DRIVER=r2                # r2 | mysql | local
+R2_ACCOUNT_ID=                   # 32 hex characters, from the Cloudflare dashboard
+R2_ACCESS_KEY_ID=                # an R2 API token: Object Read & Write, these two buckets only
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET=kodihub-photos         # processed photos only; public through the custom domain below
+R2_INCOMING_BUCKET=kodihub-incoming  # unchecked uploads; never public
+R2_PUBLIC_URL=https://files.kodihub.co.ke
 ```
 
 - The database stores only `storage_key` and `storage_driver_id`, never full URLs.
-- Each photo remembers its driver, so you can switch while both kinds of file exist.
-- `bin/console storage:move mysql s3` copies files across and updates the rows.
+- Each photo remembers its driver, so drivers can change while files of both kinds exist.
+- `bin/console storage:move local r2` copies processed photos across and updates the rows.
+- **Why R2:** no egress fees (photos are most of the traffic), served by Cloudflare's CDN, which is already in front of the site, and S3-compatible.
+- **No AWS SDK.** `R2Storage` signs requests itself with AWS Signature V4 (`SigV4`, about 150 lines, region `auto`, service `s3`) over the existing curl client. Only five calls are used: PUT, GET, HEAD, DELETE and a presigned PUT. Endpoint: `https://{account}.r2.cloudflarestorage.com/{bucket}/{key}` (path style).
+- **Two buckets.** A public R2 custom domain exposes a whole bucket, so unchecked uploads never share a bucket with served photos: `incoming/…` keys go to `R2_INCOMING_BUCKET` (no public access, lifecycle rule deletes objects after 1 day), `photos/…` keys go to `R2_BUCKET` (public through `R2_PUBLIC_URL` only, never `r2.dev`). `url()` refuses any key that is not `photos/…`.
+- Photos are written with `Cache-Control: public, max-age=31536000, immutable`; keys never change content.
 
-### Upload flow with S3 (fast: the browser uploads straight to S3)
+### Upload flow with R2 (fast: the browser uploads straight to R2)
 
 ```
-1. POST /uploads/sign      server checks the user, permission and rate limit, then returns a pre-signed upload form
-                           (max 8 MB, image/* only, key incoming/{random}, expires in 5 min)
-2. Browser → S3            the file goes straight to the bucket, not through PHP
-3. POST /uploads/complete  server queues a ProcessPhoto job
-4. Worker
-   - check the real file type and dimensions before decoding (max 40 MP, blocks decompression bombs)
-   - read GPS from EXIF (for Field verified), then strip all EXIF
-   - re-encode with GD to WebP at 1280 px and a 320 px thumbnail (destroys any hidden payload)
-   - perceptual hash for duplicate detection
-   - write to photos/{upload public_id}.webp and …_thumb.webp, delete the incoming/ file
+1. POST /uploads/sign  size=…&type=…   server checks the user, rate limit, open-upload count, the declared size
+                                       (≤ 8 MB) and type (JPEG, PNG, WebP), then returns a presigned PUT for
+                                       incoming/{random} in the private bucket. Content-Type and Content-Length
+                                       are signed, so R2 refuses any other type or size; it expires in 5 min.
+2. Browser → R2  PUT                   the file goes straight to the bucket, not through PHP (no cookies, no CSRF
+                                       token sent to Cloudflare)
+3. POST /uploads/complete              server HEADs the object: it must exist, match the declared size and type
+                                       and be ≤ 8 MB, else it is deleted and the upload fails. Then ProcessPhoto
+                                       is queued.
+4. Worker                              reads the incoming file (signed GET), then exactly as below
 5. Listing (M11) copies the result into listing_photos and sets attached_at
 ```
+
+Worker steps (every driver):
+- check the real file type and dimensions before decoding (max 40 MP, blocks decompression bombs)
+- read GPS from EXIF (for Field verified), then strip all EXIF
+- re-encode with GD to WebP at 1280 px and a 320 px thumbnail (destroys any hidden payload)
+- perceptual hash for duplicate detection
+- write to photos/{upload public_id}.webp and …_thumb.webp, delete the incoming/ file
 
 Upload statuses: `pending` (signed) → `uploaded` → `processing` → `ready` | `failed`. Every step is idempotent: a double-click on complete or a re-run of the job changes nothing. Another owner's upload answers 404, exactly like a missing one.
 
 ### Upload flow with MySQL or local disk
 
-Same four steps; step 2 is `POST /uploads/{id}/file` (multipart, CSRF header) instead of S3. PHP checks size, real type and dimensions in the request, stores the file under `incoming/`, and the worker re-encodes it exactly as above. `GET /files/{key}` serves only `photos/…webp` keys (never `incoming/`), with `nosniff`, `Cache-Control: immutable` and an ETag. `bin/console storage:move mysql local` (or back) moves processed photos and updates their driver.
+Same four steps; step 2 is `POST /uploads/{id}/file` (multipart, CSRF header) instead of R2. PHP checks size, real type and dimensions in the request, stores the file under `incoming/`, and the worker re-encodes it exactly as above. `GET /files/{key}` serves only `photos/…webp` keys (never `incoming/`), with `nosniff`, `Cache-Control: immutable` and an ETag. `bin/console storage:move mysql local` (or back) moves processed photos and updates their driver.
 
 Until Accounts (M9), `UPLOADS_ALLOW_ANONYMOUS=true` lets a local browser session own an upload (stored as a keyed hash of the session id). It is ignored in production, where uploads need a signed-in user.
 
 ### Upload rules
 
 - Random file keys only; the user's filename is never used.
-- Private bucket. Processed photos are served through a CDN.
-- Lifecycle rule: delete `incoming/*` after 1 day.
-- The IAM user can only access `incoming/*` and `photos/*`.
+- Unchecked files live only in the private incoming bucket; only re-encoded WebP photos are ever public.
+- The R2 API token can read and write only the two buckets (no account-level token); it lives only in `.env` and is never logged.
 - At most 20 open (unattached) uploads per owner per day. `uploads:prune` (daily cron) deletes abandoned and rejected uploads and processed photos not attached to a listing within 2 days.
 - Rejected files are written to `audit_logs` (`upload.rejected`).
+- **Config checks at boot:** with `STORAGE_DRIVER=r2` every `R2_*` value is required, the account id must be 32 hex, bucket names must be valid and different, and in production `R2_PUBLIC_URL` must be an `https` custom domain (not `r2.dev`).
+- **Content-Security-Policy:** with R2, `connect-src` adds the account's `r2.cloudflarestorage.com` host (the PUT) and `img-src` adds `R2_PUBLIC_URL`.
+
+### R2 setup (ops, once)
+
+1. Create the buckets `kodihub-photos` and `kodihub-incoming` (location hint: Africa or Europe, whichever is offered *(verify)*).
+2. `kodihub-photos`: connect the custom domain `files.kodihub.co.ke`; leave `r2.dev` access off.
+3. `kodihub-incoming`: no public access; lifecycle rule "delete objects 1 day after upload"; CORS:
+   ```json
+   [{"AllowedOrigins": ["https://kodihub.co.ke"], "AllowedMethods": ["PUT"],
+     "AllowedHeaders": ["content-type"], "MaxAgeSeconds": 3600}]
+   ```
+4. Create an R2 API token: Object Read & Write, limited to these two buckets. Put the values in `.env`.
+5. `php bin/console storage:check` writes, reads and deletes a test object in both buckets and checks the public URL.
+6. Switch `STORAGE_DRIVER=r2`, then `php bin/console storage:move local r2` (or `mysql r2`) for photos already stored.
 
 ---
 
@@ -411,13 +449,17 @@ TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth →
 
 ### Authentication and access
 
-- **Login codes:** 6 digits, stored as an HMAC hash, valid 5 minutes, maximum 5 tries, then the phone is locked for 30 minutes.
-- **SMS-pumping protection:** only `+254` numbers, Turnstile before any code is sent, and caps per phone, per IP and per day.
-- **Sessions:** Secure, HttpOnly, SameSite=Lax; a new session ID on login; idle timeout of 30 minutes for staff and 7 days for caretakers; users can sign out other devices.
-- **Staff (admin, moderator, field agent, editor):** first factor is the SMS login code **or** email + password (`/login/password`); the second factor is always an authenticator-app code (TOTP). Optional IP allowlist for `/admin`.
-- **Staff passwords:** Argon2id (`password_hash`, rehashed on sign-in when the cost changes); 12–128 characters, no composition rules, but common passwords and ones built from the name, email or phone are refused. One message for every failure (unknown email, wrong password, locked, suspended, not staff), and an unknown email still costs a hash check, so nothing reveals which emails have accounts. 5 wrong in a row lock password sign-in for 30 minutes (SMS sign-in stays open) and text the owner (`password_locked`, capped). Rate limits: 5 per 5 minutes and 20 per hour per IP, 10 per hour per email. Set or changed only at `/account/security` with a fresh TOTP code; saving signs out every other device, audits `user.credentials_changed` and sends `password_changed` (critical). Forgot it: sign in with an SMS code, then set a new one. Admins can remove a password (`user.manage`): the account is signed out everywhere and told by SMS. Passwords never pass through a terminal or an admin: `user:create --email=` only sets the address.
+- **Who signs in how:** caretakers (and owners, agents) and **field agents** use their phone and an SMS code; field agents then add an authenticator code. **Office staff (admin, moderator, editor)** use email + password, then an authenticator code, and **never** the phone: a code request for an office staff number sends no SMS (the page looks the same, so it does not reveal staff numbers) and such a number cannot verify.
+- **Login codes:** 6 digits, stored as an HMAC hash, valid 5 minutes. 5 wrong tries **across all codes sent to a phone in 30 minutes** lock it for 30 minutes (a fresh code does not reset the count). The live code row is read `FOR UPDATE` while it is checked, so parallel guesses count one by one and a right code works exactly once (two tabs cannot both sign in, two first sign-ins cannot create two accounts). Names for a new number are checked before the code, so a missing name never burns it. Pasted codes may contain spaces or dashes. "Send a new code" on the code page goes only to the number already in the session, unlocks after 60 seconds (counted down on the page) and stays inside the same caps. A suspended account gets its own message.
+- **SMS-pumping protection:** only `+254` numbers, Turnstile before any code is sent, and caps per phone, per IP and per day. The per-phone rate limit keys on the digits of the number (last 9), so `0712…`, `+254712…` and `0712 345 678` share one budget; the code table enforces the same 1 a minute / 5 an hour per phone again on the server side.
+- **Sessions:** Secure, HttpOnly, SameSite=Lax; a new session ID on login; idle timeout of 30 minutes for staff and 7 days for caretakers; an **absolute age** of 12 hours for staff and 30 days for caretakers, however active (a stolen cookie kept warm still dies); **staff sessions are bound to the browser** that signed in (keyed user-agent hash), so a staff cookie replayed from another browser is dropped. The same checks decide whether public pages show the account menu. Users can sign out other devices.
+- **Staff:** the second factor is always an authenticator-app code (TOTP), enrolled on first sign-in; one step of clock drift either way. **Each code works once** (RFC 6238 §5.2): the accepted time step is stored in `users.totp_last_step` by one atomic `UPDATE … WHERE totp_last_step < :step`, so a code seen over a shoulder or replayed (even by two racing requests) fails, and so does any older code. Optional IP allowlist for `/admin`.
+- **Office staff accounts are created only on the server**, never from a web page: `php bin/console staff:create <email> <first> <last> --role=admin|moderator|editor --phone=<+2547…>` (the phone only receives security alerts). It prints a **one-time setup link** (`/staff/setup/{token}`, 256-bit token, only its keyed hash stored, 48 hours, one use, sent with `Referrer-Policy: no-referrer`) where the person picks their own password and then enrolls the authenticator, so a password never passes through a terminal or another admin. `staff:reset <email> [--totp]` clears the password (and authenticator), ends every session, texts the owner and prints a new link. `staff:roles <email> <roles|none>` is the only way to grant or remove an office role (refuses to remove the last admin). The back office edits caretaker-side roles only (caretaker, owner, agent, field agent) and keeps office roles untouched, so a stolen admin session cannot mint admins. `user:create` makes phone accounts only.
+- **Staff passwords:** Argon2id (`password_hash`, rehashed on sign-in when the cost changes); 12–128 characters, no composition rules, but common passwords and ones built from the name, email or phone are refused. One message for every failure (unknown email, wrong password, locked, suspended, not staff), and an unknown email still costs a hash check, so nothing reveals which emails have accounts. 5 wrong in a row lock sign-in for 30 minutes and text the owner (`password_locked`, capped). Rate limits: 5 per 5 minutes and 20 per hour per IP, 10 per hour per email. Set or changed only at `/account/security` with a fresh TOTP code; saving signs out every other device, audits `user.credentials_changed` and sends `password_changed` (critical). Forgot it: `staff:reset` on the server issues a new setup link. Field agents and caretakers have no password; a hash on their row is ignored.
 - **Access control:** role-based permissions. **Ownership is checked in the service layer:** a caretaker can only edit their own buildings and listings.
 - **CSRF:** a token on every POST form; webhooks are excluded and verified separately.
+- **Search input:** every query is a bound parameter. Text that goes into `LIKE` is escaped (`Shared\Support\Like`: `%`, `_` and `\` are literal, capped at 100 characters), so `%` does not mean "every row". Back-office page numbers are capped at 1000.
+- **Messages on admin pages** come from the server, never from the URL: an action's error rides in the session and is shown once, so a crafted link cannot print its own text on a trusted page.
 - **Secrets:** `.env` sits outside `public/`. Secret fields (such as TOTP secrets) are encrypted with `APP_KEY` (libsodium).
 
 ### Rate limiting
@@ -436,6 +478,8 @@ TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth →
 | Report a listing | 1 per listing, 5 per day per visitor |
 | Create listing | 5 per day on probation; 50 per day once trusted |
 | Upload a photo | 30 per hour per user |
+| Back-office searches (users, audit) | 120 per minute, 2000 per hour per user |
+| Back-office and moderation writes, building writes | `admin.write` 30 per minute; buildings use `my.write` |
 | Provider webhooks (SMS, WhatsApp, SES) | Signature or secret checked, allowed IPs, duplicates ignored (`provider_ref` is unique) |
 | Notifications per recipient | Max 5 non-login messages per day; login codes limited as above |
 
@@ -471,7 +515,7 @@ TrustedProxy → SecurityHeaders → RateLimit → Session → Csrf → Auth →
 |---|---|---|
 | **SMS** | Login codes, 7-day renewals ("Reply 1 / 2"), consent YES, dispute checks | MVP (core: works on every phone, no data needed) |
 | **Email** | Staff accounts, security alerts, invoices and landlord reports | MVP for staff, Phase 3 for billing |
-| **WhatsApp** | Renter alerts, renewals with tap buttons, shareable listings | Phase 2 |
+| **WhatsApp** | Renter alerts, renewals with tap buttons, shareable listings | Phase 2: W1 built, off by default (§18) |
 
 ### Providers
 
@@ -578,14 +622,17 @@ GET  /sitemap.xml · /robots.txt
 POST /l/{public_id}/report
 POST /l/{public_id}/reveal      Returns phone + logs lead (rate limited)
 GET  /api/listings?bbox=&kind=&category=&max_move_in=&direct=&free_viewing=
-GET  /login · POST /login/code · POST /login/verify · POST /logout
-GET|POST /login/password         Staff email + password (then /login/totp)
-GET|POST /account/security       Staff: sign-in email + password (fresh TOTP to change)
+GET  /login · POST /login/code · POST /login/verify · POST /login/resend · POST /logout
+GET|POST /login/password         Office staff email + password (then /login/totp)
+GET|POST /staff/setup/{token}    One-time password setup link from staff:create / staff:reset (then /login/totp)
+GET|POST /account/security       Office staff: sign-in email + password (fresh TOTP to change)
 GET  /my/buildings · /my/listings · /my/listings/new
 POST /uploads/sign · POST /uploads/{id}/file (local/MySQL) · POST /uploads/complete · GET /uploads/{id}
 GET  /r/{token} · POST /r/{token}
 POST /hooks/sms/inbound         Africa's Talking replies (allowed IPs + secret)
 POST /hooks/sms/delivery        Africa's Talking delivery reports
+GET  /hooks/whatsapp            Meta subscription check (verify token); 404 while WHATSAPP_GATEWAY=off
+POST /hooks/whatsapp            Meta statuses (X-Hub-Signature-256); W1: delivered / read / failed only
 GET  /hooks/whatsapp            Meta webhook verification (Phase 2)
 POST /hooks/whatsapp            Meta replies + statuses, X-Hub-Signature-256 checked (Phase 2)
 POST /hooks/ses                 SES bounces/complaints via SNS, signature checked
@@ -968,7 +1015,7 @@ Today nothing records when a listing became visible. Add `listings.went_live_at`
 
 A weekly renewal of a unit that was already live does **not** move it, so confirmations never re-alert anyone. The matcher reads `went_live_at > last run` (stored in `alert_runs`) and checks that the listing is live at that moment, using the M11 rule.
 
-### Data (migration `0062`)
+### Data (migration `0063`)
 
 | Change | Why |
 |---|---|
@@ -1129,7 +1176,9 @@ One sidebar, with sections shown by permission (nobody sees a link they would ge
 | Users, Audit log | `admin.access` | n/a |
 | Account security | any staff | n/a |
 
-- The **Overview** becomes a "today" list: the badge counts above as cards, then the existing dashboard counters and the latest audit rows (admins only).
+- The sidebar is grouped for office staff: **Work** (Overview, Review queue, Field), **Content** (Area guides, Landmarks), **Administration** (Users, Audit log), **You** (My listings, Account security, Account).
+- The **Overview**: a "Needs attention" list (only queues with work, each linking to where it is resolved; "All clear" otherwise), the platform counters as one KPI grid (admins only) and the latest audit rows as a table (admins only).
+- **Users** and **Audit log** are data tables with one inline filter bar and "Showing 26–50 of 312" paging. A user's page has a profile, activity, a Manage panel and their audit trail; "All entries" opens the audit log for everything by or about that account (`?user=<public id>`; user audit rows name a person by public id or, in older writers, numeric id, and both match).
 - Moderators and editors, who used to get a 403 on `/admin`, can open the Overview (`User::isOfficeStaff`: `admin.access`, `listing.moderate` or `content.manage`). They see only their own sections; the admin-only data (counters, audit rows) stays behind `admin.access`. Field agents only are sent to `/field`, their home.
 - Badge counts are three small `COUNT`s on indexed columns (`WorkspaceRepository::badges`), run once per staff page render.
 
@@ -1139,7 +1188,7 @@ One sidebar, with sections shown by permission (nobody sees a link they would ge
 
 ### Phones
 
-- The bottom tab bar holds 4–5 items: caretakers get Overview · Listings · Post (centre, primary) · Leads · Account. Staff get the sections they hold, plus "More" when there are over 5.
+- The bottom tab bar holds 5 items. When a workspace has more sections, the last tab is **More**, a sheet with the rest (Account included), so every section is reachable on a phone. Caretakers get Overview · Listings · Post (centre, primary) · Buildings · More (Leads, Account).
 - Card actions are full-width 48 px buttons, with the busy spinner from `forms.js`.
 - The app layout has no marketing footer, so the actions sit within reach.
 
@@ -1191,3 +1240,188 @@ Order: D1–D3 before alerts (§16), because alerts will need a place in the sig
 - Sign-in lands on `User::homePath()` when there is no `next`; `safeNext` also rejects backslashes, control characters and anything over 512 characters (it let `/\evil.com` through before).
 - Every page behind `auth` sends `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`.
 - Tests: `WorkspaceDatabaseTest` (home path and sidebar by role, bucket edges, leads summary, confirm/taken over HTTP with CSRF, ownership and audit, staff overview and the field-agent redirect); `StaffPasswordDatabaseTest` checks an unsafe `next` lands on the home path.
+
+---
+
+## 18. Phase 2 · W: WhatsApp channel (W1 built; W2–W3 proposed)
+
+Messages a caretaker or renter would rather get on WhatsApp go there, with tap buttons instead of "Reply 1 / 2". SMS stays the base layer: it reaches every phone, it carries everything security-related, and every WhatsApp message that is not delivered falls back to it. W1 is built (see "W1 as built" at the end of this section); W2 and W3 are not. Meta rules and prices change often: check each fact marked *(verify)* against Meta's current documentation before building.
+
+### What exists today
+
+- **SMS stack (built):** `NotificationService` (renders, applies opt-outs, the 5-a-day cap and quiet hours, writes a `notifications` row, queues a sealed body), the Africa's Talking gateway, the `/hooks/sms/*` webhooks, `inbound_messages`, the FieldOps and Renewals inbound routers, STOP/START.
+- **Ready but unused:** the `whatsapp` row in `notification_channels`; `notification_templates.provider_template_name`; `notifications.fallback_of_id`; `contact_preferences` (`preferred_channel_id`, `whatsapp_opt_in_at`).
+- **WhatsApp today:** only the renter's WhatsApp button on a listing (`wa.me` link, logged as a lead) and the contact-page number. No API sending.
+
+### What goes on which channel
+
+| Message | WhatsApp? | Why |
+|---|---|---|
+| Login codes, password and security alerts, suspension, opt-out/opt-in confirmations | **Never: SMS only** | They must arrive on any phone, a WhatsApp account can be taken over separately from the SIM, and "critical" messages must not depend on a second provider. |
+| Renewal check (`renewal_check`) | Yes, with **Still vacant / Taken** buttons | The main win: one tap, and the answer names the exact unit. |
+| Field consent (`consent`) | Yes, with **YES / NO** buttons | Same flow as the SMS YES; the tap is the recorded consent. |
+| Dispute check, listing rejected, account restored | Yes, as text templates | Plain notices; WhatsApp is cheaper to read and keeps a history. |
+| Alerts (§16, step A2): confirm, match, matches, ended | Yes; a match carries the listing photo and a **View** button | Renters live on WhatsApp; a photo sells the listing. Built after A1. |
+| Replies inside an open chat (help text, "Thanks, marked as taken") | Yes, as free-form text | Allowed only inside the 24-hour customer-service window *(verify)*; outside it, a template or SMS. |
+
+"Shareable listings" needs no API: the listing page gets a **Share on WhatsApp** button (`https://wa.me/?text=` + the listing URL), free and private.
+
+### Who gets WhatsApp: opt-in, never assumed
+
+- **Default stays SMS.** WhatsApp is used only when the person chose it, which is also what Meta's policy requires for business-started messages *(verify)*.
+- **Caretakers:** a "Reminders" setting on `/my/account` (SMS / WhatsApp). Choosing WhatsApp records `whatsapp_opt_in_at`, sets `preferred_channel_id`, and sends `whatsapp_welcome` (*"KodiHub reminders will come here. Tap Stop to go back to SMS."*). If that message fails because the number is not on WhatsApp, the choice is reverted to SMS and the page says so.
+- **Field onboarding:** the field agent can tick "Caretaker prefers WhatsApp"; the consent question then goes by WhatsApp with SMS fallback. The tap on YES is the opt-in.
+- **Renters (alerts):** the sign-up form offers "SMS" or "WhatsApp"; the confirmation is a WhatsApp template with a **Yes, alert me** button, which is both the consent and the opt-in.
+- **Back to SMS:** the same setting, a **Stop WhatsApp** button in `whatsapp_welcome`, or STOP in the chat (below).
+
+### Choosing the channel for one message
+
+`NotificationService::send()` keeps its signature. Per template, `config/notifications.php` gains `channels` (in order of preference, default `['sms']`) and, for WhatsApp, the parameter order and buttons. For each message:
+
+1. **Critical** templates → SMS (unchanged).
+2. WhatsApp only if **all** hold: the template lists `whatsapp`; the recipient opted in (`contact_preferences`, or a confirmed alert subscriber who chose WhatsApp); the number is not suppressed on WhatsApp and not marked unreachable; the template has an **approved** WhatsApp version for the locale (else the English one, else SMS).
+3. Otherwise SMS. The `notifications` row records the channel actually chosen.
+
+The daily cap and quiet hours are per **person**, across both channels, so moving to WhatsApp never means more messages.
+
+### Fallback to SMS
+
+- **Fails at once** (number not on WhatsApp, template paused, re-engagement refused, a permanent API error): the send job writes an SMS `notifications` row with `fallback_of_id` and queues it in the same transaction.
+- **Not delivered in 15 minutes:** the WhatsApp row gets `fallback_due_at = sent_at + 15 min`. `notifications:fallback` (every minute) picks rows still not `delivered` or `read` past that time, marks them `fell_back`, and sends the SMS. A late "delivered" for a row that already fell back changes nothing and sends nothing.
+- **Only once:** a fallback row never falls back again, and fallback is on only for templates with `fallback: true` (renewal, consent, dispute, alert confirm). An alert match that misses WhatsApp is simply skipped.
+- **Unreachable numbers:** 3 failed WhatsApp sends in a row set `whatsapp_unreachable_at`; that number gets SMS for 30 days, then WhatsApp is tried again. The caretaker's account page shows "WhatsApp not reachable, using SMS".
+- The fallback SMS respects quiet hours (a 20:50 message whose fallback is due at 21:05 waits until 07:00), but not the cap again: it replaces a message already counted.
+
+### Templates
+
+- **Copy:** `notification_templates` rows for channel `whatsapp`, per locale (`en`, `sw`), with `provider_template_name` and a new `provider_language` (`en`, `sw`). Category **utility** for all of them; no marketing templates *(verify the category rules and per-message prices)*.
+- **Approval:** templates are written and submitted in WhatsApp Manager by a person; nothing here creates them. `php bin/console whatsapp:templates` reads their status from the Graph API (`GET /{waba-id}/message_templates`) and stores it (`provider_status_id`, a lookup: approved, pending, rejected, paused, disabled; `provider_synced_at`). Only **approved** rows are used; anything else falls back to SMS. It runs daily and on demand.
+- **Parameters:** sent by position, from the config list (`renewal_check: ['unit', 'area']`). Values are cleaned before sending: no newlines or tabs, runs of spaces collapsed, at most 60 characters each *(verify current limits)*. A value that still fails is a bug: the send falls back to SMS and is logged.
+- **Buttons:** quick-reply buttons carry a **signed payload** (below); URL buttons carry only a path suffix the template fixes (for example `l/{public_id}`), so a template can never link off-site.
+
+First templates to submit: `whatsapp_welcome`, `renewal_check`, `consent`, `dispute_check`, `listing_rejected`, `account_restored`; with A2, `alert_confirm`, `alert_match` (image header), `alert_matches`, `alert_ended`.
+
+### Button payloads
+
+A quick-reply tap comes back with the payload we set. It is treated as untrusted:
+
+- **Format:** `v1.{kind}.{id}.{answer}.{mac}` (`kind`: `r` renewal, `c` consent, `a` alert, `w` welcome), where `mac` is the first 16 hex of `HMAC-SHA256(APP_KEY-derived key, kind|id|answer|recipient phone)`.
+- **Checks:** the MAC must verify for the **sender's** phone, so a payload copied to another number does nothing. The target must still be open: a renewal still unanswered and its listing active (the same rules as the web link, first answer wins); a consent still pending. Anything else gets the help reply.
+- **Why it matters:** a tap names the exact renewal, so a caretaker with several units can answer them in any order. The SMS rule of one open question per phone stays for SMS only.
+
+### Inbound: `/hooks/whatsapp`
+
+- **GET (subscription check):** answers `hub.challenge` only when `hub.mode = subscribe` and `hub.verify_token` matches `WHATSAPP_VERIFY_TOKEN` (compared with `hash_equals`); otherwise 403.
+- **POST:** the raw body must be at most 256 KB and carry `X-Hub-Signature-256` equal to `HMAC-SHA256(raw body, WHATSAPP_APP_SECRET)` (`hash_equals`, checked before any parsing). No IP allowlist (Meta's ranges change); the signature is the gate, plus the `hooks` rate policy. CSRF is already skipped for `/hooks/`.
+- **Answer fast:** store, queue, reply 200. Each inbound message is a row in `inbound_messages` (channel `whatsapp`, `provider_ref` = the message id, unique, so retries are ignored), then the existing `RouteInboundJob` runs the routers. Messages with a timestamp older than 7 days are stored but not routed.
+- **What is routed:**
+  - **Button taps** go straight to the module named in the payload.
+  - **Text** goes through the same routers as SMS: `1` / `2` / YES / STOP / START / help, in English and Swahili.
+  - **Media, location and stickers** get a one-line "We can only read text and buttons" reply. Media is never downloaded.
+- **Statuses** (`sent`, `delivered`, `read`, `failed`) update the `notifications` row found by `provider_ref`. `failed` triggers the fallback at once. Pricing fields (category, billable) are stored for the monthly cost report.
+- **The sender:** WhatsApp gives digits without `+`. They are parsed with `Phone`, and only Kenyan mobile numbers are accepted; anything else is stored and ignored.
+
+### STOP on WhatsApp
+
+- STOP, ACHA and the welcome message's **Stop WhatsApp** button suppress the number on **WhatsApp** and switch the person back to SMS.
+- STOP typed in the chat also withdraws consents, exactly like the SMS rule in §9.
+- Blocking the business in WhatsApp shows up as failed sends. After the 3-failure rule the number is marked unreachable, and SMS carries on.
+
+### Sending: `MetaWhatsAppGateway`
+
+- `POST https://graph.facebook.com/{version}/{phone-number-id}/messages`, `Authorization: Bearer {system-user token}`, JSON body (`type: template` with name, language and components, or `type: text` inside the window). It uses the HTTP client already used for Africa's Talking: no SDK.
+- **Pinned version:** the Graph API version is pinned in config (`WHATSAPP_GRAPH_VERSION`) and raised on purpose, not by Meta's default.
+- **Errors:** sorted into *retry* (rate-limited, 5xx, timeouts; up to the job's backoff) and *permanent* (not on WhatsApp, template not approved or paused, invalid parameter; fallback at once). The error code and title are stored; the token never is.
+- **Throughput:** the queue worker sends at most 20 a second, well under Meta's default *(verify)*. Volume is small: one renewal per caretaker per week.
+
+### Configuration and secrets
+
+```
+WHATSAPP_GATEWAY=off            # off (default) | log (dev) | meta
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_WABA_ID=
+WHATSAPP_TOKEN=                 # permanent system-user token, whatsapp_business_messaging (+ management for the template sync) only
+WHATSAPP_APP_SECRET=            # webhook signature
+WHATSAPP_VERIFY_TOKEN=          # 32+ random characters
+WHATSAPP_GRAPH_VERSION=v23.0    # (verify the current version)
+```
+
+- **Secrets:** they live only in `.env`, are never logged or put in queue payloads, and the token is sent only in the `Authorization` header.
+- **Production checks:** in production `WHATSAPP_GATEWAY=log` is refused, as with SMS. If `meta` is set with any value missing, boot fails.
+- **Dev:** the log gateway writes WhatsApp messages to `sms.txt` too, marked `[whatsapp]` and listing the buttons. `php bin/console whatsapp:simulate <phone> <text|payload>` (refused in production) feeds a fake inbound message through the real router, so button taps can be tested without Meta.
+
+### Data changes (migration `0064_whatsapp_channel`; §16 keeps `0063`)
+
+| Change | Why |
+|---|---|
+| `notification_templates`: add `provider_language` VARCHAR(10) NULL, `provider_status_id` NULL → new lookup `provider_template_statuses`, `provider_synced_at` | Only approved templates are used |
+| `notifications`: add `fallback_due_at` DATETIME NULL + index `(fallback_due_at)`, `provider_error` VARCHAR(120) NULL, `read_at` DATETIME NULL | The fallback sweep; error reports |
+| `notification_statuses`: add `read` (`fell_back` already existed) | No enums: statuses are lookup rows |
+| `contact_preferences`: add `whatsapp_unreachable_at` DATETIME NULL, `whatsapp_failures` TINYINT UNSIGNED NOT NULL DEFAULT 0 | The 3-failure rule |
+| `inbound_messages`: add `payload` VARCHAR(160) NULL; widen `body` handling to text or button title | Button taps |
+
+`notification_suppressions` already has a channel, so WhatsApp opt-outs need no change.
+
+### Abuse and security
+
+| Risk | Defence |
+|---|---|
+| Forged webhook (fake "Taken" taps, fake STOPs) | `X-Hub-Signature-256` over the raw body, `hash_equals`, checked before parsing; replays ignored by the unique message id |
+| A copied or guessed button payload | HMAC bound to the sender's phone; the target must still be open; first answer wins |
+| Turning a renter's number into a WhatsApp spam target | Same sign-up limits and Turnstile as §16; WhatsApp only after the person taps **Yes** in a confirmation they asked for; one pending confirmation per number |
+| Token leak | Least-scope system-user token, `.env` only, never logged; rotation documented; `staff:` style console checks print whether it is set, never its value |
+| Template injection (renter-typed text inside a business message) | Only server-made values go into parameters (labels are built from data, as in §16); parameters are cleaned and length-capped |
+| Quality rating drop → Meta lowers limits or pauses templates | Utility only, opt-in only, the shared 5-a-day cap, quiet hours, an easy Stop button; the template sync pauses use of anything Meta paused |
+| Inbound data | Inbound bodies are kept 90 days like SMS, then deleted; media is never downloaded |
+
+### Before building (ops, start now)
+
+1. **Meta Business verification** for the company, with the documents §14 lists. It can take weeks.
+2. **A dedicated phone number** not used in the WhatsApp app (a new Safaricom line), and approval of the **display name** "KodiHub".
+3. A **system user** with a permanent token, scoped to the WhatsApp Business account.
+4. Submit the first templates (English, then Swahili) as soon as verification passes.
+5. Ask Meta for the current per-message prices for Kenya *(verify)* and add them to the cost report.
+
+### Milestones
+
+| # | Scope |
+|---|---|
+| W0 | Ops above (no code). |
+| W1 | `MetaWhatsAppGateway`, `WhatsAppChannel`, the log gateway, config checks, `whatsapp:templates` sync, migration 0064. Channel choice and fallback in `NotificationService`. `/hooks/whatsapp` for statuses only. **`renewal_check` by WhatsApp** for caretakers who opt in. |
+| W2 | Inbound: signed button payloads, text routing, STOP/START, `whatsapp:simulate`. The "Reminders" setting on `/my/account`; the field agent's "prefers WhatsApp" box and **consent** by WhatsApp. "Share on WhatsApp" on listings. |
+| W3 | Alerts by WhatsApp (§16 step A2) once A1 is built: confirm button, photo match, manage link. |
+
+### Tests
+
+- **Unit:** gateway request shape and error sorting (fake HTTP), payload sign/verify (wrong phone, edited id, old version), parameter cleaning, webhook signature (valid, wrong, missing, body changed by one byte).
+- **Integration:**
+  - Channel choice: opted in, not opted in, suppressed, unreachable, template not approved.
+  - Fallback: at once, after 15 minutes, never twice, late delivery after a fallback.
+  - Taps: a renewal tap over HTTP (answered, already answered, listing no longer live, another phone's payload).
+  - STOP on WhatsApp.
+  - The cap and quiet hours across both channels.
+- **Never:** a login code or security message reaching the WhatsApp gateway (asserted per critical template).
+
+### Open questions
+
+1. **Login codes:** keep them SMS-only (recommended), or offer WhatsApp authentication templates later to save SMS cost?
+2. **Default for new caretakers:** SMS with WhatsApp as an opt-in (recommended, and simplest under Meta's policy), or WhatsApp first wherever the number is reachable?
+3. **Order:** build W1–W2 before or after the §16 SMS alerts (A1)? W3 needs A1 either way.
+4. **The business number:** which line, and who holds the SIM?
+
+Answered: 1 → SMS-only; 2 → SMS by default, WhatsApp opt-in. 3 and 4 are still open (W1 does not depend on them).
+
+### W1 as built
+
+- **Off by default.** `WHATSAPP_GATEWAY=off` sends nothing by WhatsApp and `/hooks/whatsapp` answers 404. `WhatsAppConfig::validate()` runs when the container builds it: an unknown gateway fails, `log` fails in production, and `meta` needs both numeric ids, the token, the app secret, a 32+ character verify token and a `vNN.N` Graph version.
+- **Templates in config:** `config/notifications.php` gives `renewal_check` and `dispute_check` a `whatsapp` block: the Meta template name (`kodihub_renewal_check`, `kodihub_dispute_check`), body params by position (`['unit']`), a URL button (`param: link`, `prefix: /r/`), and `fallback: true`. Critical templates never get one (`NotificationPolicy::whatsapp()` returns null for them).
+- **No quick-reply buttons yet.** In W1 the renewal and dispute messages carry one **URL button** to the existing web answer page: its suffix is the `{token}` part of our own `/r/{token}` link. A link that does not start with `APP_URL/r/` makes the message go by SMS instead. Taps, text replies and STOP on WhatsApp wait for W2.
+- **Routing:** `WhatsAppRouting::plan()` returns the message only when every rule in "Choosing the channel" holds, including that the approved row's name matches the config. The SMS copy is always rendered too and stored sealed in `notifications.fallback_body`; the job carries the template sealed as well.
+- **Fallback:** `WhatsAppFallback::fallBack()` locks the row, ends it as `fell_back` (or `failed` when it has no SMS copy), and queues the stored SMS copy with `fallback_of_id`, quiet hours and the template's TTL. It runs on a permanent error, after the last retry, on a `failed` status from Meta, when the number opted out of WhatsApp while the message waited, and from `notifications:fallback`. The cap counts every channel but not `fell_back` rows, so a fallback is counted once.
+- **Webhook:** statuses only. `delivered` / `read` move the row forward (never back), clear the fallback and reset the failure count; `failed` stores the error and falls back. Events for another `phone_number_id` are ignored. The raw body (JSON requests only, at most 256 KB) is kept on `Request::$rawBody` for the signature check.
+- **Opt-in (until the W2 setting exists):** `php bin/console whatsapp:opt-in <+2547…> [--off]`, audited as `contact.whatsapp_opt_in` / `contact.whatsapp_opt_out`. Record who asked and how.
+- **Commands:** `whatsapp:templates` (after any change at Meta, and daily; with the log gateway it approves the configured templates locally, never in production), `notifications:fallback` (every minute).
+- **Dev:** `WHATSAPP_GATEWAY=log` writes WhatsApp sends to `var/notifications.log` and marks them `[whatsapp]` in `sms.txt`. `whatsapp:simulate` waits for W2.
+- **Tests:** `tests/Unit/WhatsAppTest.php` (request shape, error sorting, template paging, message validation, config checks); `tests/Integration/WhatsAppDatabaseTest.php` (channel choice, fallback at once / after retries / by sweep / never twice, the cap, webhook statuses, signatures, verify); `BootTest` checks the hook is 404 while off.
+
+**Go-live steps:** finish W0; submit `kodihub_renewal_check` and `kodihub_dispute_check` (utility, en + sw, body `{{1}}` = the unit, one URL button `https://<host>/r/{{1}}`); set the `WHATSAPP_*` values; subscribe the webhook to `https://<host>/hooks/whatsapp` (field `messages`); run `whatsapp:templates`; schedule `notifications:fallback` every minute; opt in one test caretaker first.

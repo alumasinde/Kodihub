@@ -97,7 +97,7 @@ trait ContentFixtures
             $session->set('user_id', $user->id);
             $session->save();
             (new AuthSessionRepository($this->db()))->create(
-                $session->id(), $user->id, 'test-ip', 'test-ua', $this->clock->now()->modify('+7 days'), $this->clock->now(),
+                $session->id(), $user->id, 'test-ip', $kernel->container()->get('hasher')->keyed('ua|'), $this->clock->now()->modify('+7 days'), $this->clock->now(),
             );
             $this->fxSessions[] = $session->id();
             $cookies['KH_SID'] = $session->id();

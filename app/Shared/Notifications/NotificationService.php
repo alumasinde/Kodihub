@@ -31,11 +31,14 @@ final class NotificationService
         private readonly int $dailyCap = 5,
         private readonly int $maxSegments = 3,
         private readonly ?DevSmsFile $devFile = null,
+        private readonly ?WhatsAppRouting $whatsapp = null,
     ) {
     }
 
     /**
-     * SMS only for now: WhatsApp (contact_preferences) arrives in Phase 2.
+     * SMS, or WhatsApp for a person who chose it when the template has an approved WhatsApp
+     * version (design §18). Critical templates are always SMS. A WhatsApp message carries its
+     * SMS copy (sealed) so it can fall back if it is not delivered.
      *
      * @param array<string, scalar> $params
      *
@@ -44,9 +47,9 @@ final class NotificationService
     public function send(Recipient $to, string $template, array $params = [], string $locale = 'en'): SendOutcome
     {
         $this->policy->assertKnown($template);
-        $channel = 'sms';
 
-        $rendered = $this->renderer->render($template, $channel, $locale, $params);
+        // The SMS copy is always rendered: it is the message, or the WhatsApp fallback.
+        $rendered = $this->renderer->render($template, 'sms', $locale, $params);
         $segments = SmsText::segments($rendered->body);
         if ($segments > $this->maxSegments) {
             throw new InvalidArgumentException("'{$template}' renders to {$segments} SMS parts; the limit is {$this->maxSegments}.");
@@ -55,30 +58,43 @@ final class NotificationService
         $now = $this->clock->now();
         $phone = $to->phone->e164();
         $critical = $this->policy->isCritical($template);
+        $plan = $critical ? null : $this->whatsapp?->plan($to, $template, $locale, $params, $now);
+        $channel = $plan === null ? 'sms' : 'whatsapp';
+        $body = $plan === null ? $rendered->body : $plan['body'];
 
-        $outcome = $this->repo->transaction(function () use ($to, $template, $rendered, $channel, $phone, $critical, $now): SendOutcome {
+        $outcome = $this->repo->transaction(function () use ($to, $template, $rendered, $plan, $channel, $phone, $critical, $now): SendOutcome {
             $reason = $critical ? null : $this->suppressionReason($channel, $phone, $now);
             $status = $reason === null ? 'queued' : 'suppressed';
+            $fallbackBody = $plan !== null && $plan['fallback'] ? $this->box->seal($rendered->body) : null;
 
-            $id = $this->repo->insert($to->userId, $phone, $channel, $rendered->id, $template, $status, $reason, $now);
+            $id = $this->repo->insert(
+                $to->userId, $phone, $channel, $plan['template_id'] ?? $rendered->id, $template, $status, $reason, $now,
+                $reason === null ? $fallbackBody : null,
+            );
             if ($reason !== null) {
-                return new SendOutcome($id, $status, $reason);
+                return new SendOutcome($id, $status, $reason, 0, $channel);
             }
 
             $delay = $critical ? 0 : $this->quietHours->delaySeconds($now);
             $ttl = $this->policy->ttl($template);
 
             // The body is sealed: payloads sit in the jobs table, and a login code is a secret.
-            $this->queue->push(self::JOB, [
+            $job = [
                 'id' => $id,
-                'body' => $this->box->seal($rendered->body),
+                'body' => $this->box->seal($plan === null ? $rendered->body : $plan['body']),
                 'not_after' => $ttl > 0 ? $now->getTimestamp() + $delay + $ttl : 0,
-            ], $this->policy->queue($template), $delay);
+            ];
+            if ($plan !== null) {
+                // The template and its values (a renewal link token among them) are sealed too.
+                $job['whatsapp'] = $this->box->seal(json_encode($plan['message']->toArray(), JSON_THROW_ON_ERROR));
+            }
+            $this->queue->push(self::JOB, $job, $this->policy->queue($template), $delay);
 
-            return new SendOutcome($id, $status, null, $delay);
+            return new SendOutcome($id, $status, null, $delay, $channel);
         });
 
-        $this->devFile?->write($phone, $template, $rendered->body, $params, $outcome->reason ?? $outcome->status, $outcome->delaySeconds, $now);
+        $label = $channel === 'sms' ? $template : $template . ' [whatsapp]';
+        $this->devFile?->write($phone, $label, $body, $params, $outcome->reason ?? $outcome->status, $outcome->delaySeconds, $now);
 
         return $outcome;
     }

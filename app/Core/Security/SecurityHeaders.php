@@ -15,12 +15,16 @@ final class SecurityHeaders implements Middleware
      * @param string $tileHost Map tile host allowed in img-src ('' for none).
      * @param bool   $turnstile Allow Cloudflare Turnstile's script and frame origins.
      * @param bool   $noindex  Staging/dev: X-Robots-Tag on every response (design §15).
+     * @param list<string> $imgHosts     Extra img-src origins (R2 photo domain).
+     * @param list<string> $connectHosts Extra connect-src origins (R2 API for direct uploads).
      */
     public function __construct(
         private readonly bool $https,
         private readonly string $tileHost,
         private readonly bool $turnstile = false,
         private readonly bool $noindex = false,
+        private readonly array $imgHosts = [],
+        private readonly array $connectHosts = [],
     ) {
     }
 
@@ -32,6 +36,13 @@ final class SecurityHeaders implements Middleware
         $imgSrc = "'self' data:";
         if ($this->tileHost !== '') {
             $imgSrc .= " https://{$this->tileHost} https://*.{$this->tileHost}";
+        }
+        foreach ($this->imgHosts as $origin) {
+            $imgSrc .= ' ' . self::origin($origin);
+        }
+        $connectSrc = "'self'";
+        foreach ($this->connectHosts as $origin) {
+            $connectSrc .= ' ' . self::origin($origin);
         }
 
         $scriptSrc = "'self' 'nonce-{$nonce}'";
@@ -47,7 +58,7 @@ final class SecurityHeaders implements Middleware
                 "script-src {$scriptSrc}",
                 "style-src 'self'",
                 "img-src {$imgSrc}",
-                "connect-src 'self'",
+                "connect-src {$connectSrc}",
                 "font-src 'self'",
                 "base-uri 'self'",
                 "form-action 'self'",
@@ -56,8 +67,11 @@ final class SecurityHeaders implements Middleware
             ]))
             ->withHeader('X-Content-Type-Options', 'nosniff')
             ->withHeader('X-Frame-Options', 'DENY')
-            ->withHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
             ->withHeader('Permissions-Policy', 'geolocation=(self), camera=(self)');
+        // A page may ask for stricter (the staff setup link sends none, so its token never leaks).
+        if (!isset($response->headers()['Referrer-Policy'])) {
+            $response->withHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        }
 
         if ($this->https) {
             $response->withHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -67,5 +81,15 @@ final class SecurityHeaders implements Middleware
         }
 
         return $response;
+    }
+
+    /** Only a bare scheme://host[:port] goes into the policy (no ';', spaces or paths from config). */
+    private static function origin(string $origin): string
+    {
+        if (preg_match('#^https?://[A-Za-z0-9.-]+(?::\d{1,5})?$#', $origin) !== 1) {
+            throw new \InvalidArgumentException("Bad CSP origin '{$origin}'.");
+        }
+
+        return $origin;
     }
 }

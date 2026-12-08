@@ -1,5 +1,6 @@
 // Photo upload: sign -> send file (with progress) -> complete -> poll until processed.
-// The same calls work for every storage driver; with S3 the "send" step goes to the bucket.
+// The same calls work for every storage driver; with R2 the "send" step is a presigned PUT
+// straight to the bucket (no cookies, no CSRF token: only the file and its signed Content-Type).
 import { scan } from './dom.js';
 //
 //   import { uploadPhoto } from '/assets/js/upload.js';
@@ -31,12 +32,18 @@ async function readJson(res) {
 // XHR, not fetch: fetch cannot report upload progress.
 function sendFile(target, file, csrf, onProgress) {
     return new Promise((resolve, reject) => {
-        const form = new FormData();
-        form.append(target.field, file);
         const xhr = new XMLHttpRequest();
         xhr.open(target.method, target.url);
-        xhr.setRequestHeader('X-Csrf-Token', csrf);
-        xhr.setRequestHeader('Accept', 'application/json');
+        let body = file;
+        if (target.direct) {
+            // Only the signed headers; the browser adds Content-Length from the file.
+            for (const [name, value] of Object.entries(target.headers ?? {})) xhr.setRequestHeader(name, value);
+        } else {
+            body = new FormData();
+            body.append(target.field, file);
+            xhr.setRequestHeader('X-Csrf-Token', csrf);
+            xhr.setRequestHeader('Accept', 'application/json');
+        }
         xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
         xhr.onload = () => {
             let data = {};
@@ -45,20 +52,21 @@ function sendFile(target, file, csrf, onProgress) {
             else reject(new Error(data.error || `Upload failed (${xhr.status}).`));
         };
         xhr.onerror = () => reject(new Error('Network error. Check your connection and try again.'));
-        xhr.send(form);
+        xhr.send(body);
     });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_BYTES = 8 * 1048576;
+
 export async function uploadPhoto(file, { csrf, onProgress = () => {} } = {}) {
-    const signed = await postJson('/uploads/sign', csrf);
-    if (file.size > signed.max_bytes) {
-        throw new Error(`The photo is larger than ${Math.floor(signed.max_bytes / 1048576)} MB.`);
-    }
-    if (signed.accept.length && !signed.accept.includes(file.type)) {
-        throw new Error('Only JPEG, PNG and WebP photos are accepted.');
-    }
+    // Same limits as the server, checked first so a wrong file costs no request.
+    if (file.size > MAX_BYTES) throw new Error('The photo is larger than 8 MB.');
+    if (!ACCEPT.includes(file.type)) throw new Error('Only JPEG, PNG and WebP photos are accepted.');
+
+    const signed = await postJson('/uploads/sign', csrf, { size: String(file.size), type: file.type });
 
     await sendFile(signed.upload, file, csrf, onProgress);
     let state = await postJson('/uploads/complete', csrf, { id: signed.id });

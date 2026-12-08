@@ -27,6 +27,8 @@ final class Upload
         public readonly ?float $gpsLat = null,
         public readonly ?float $gpsLng = null,
         public readonly ?string $failedReason = null,
+        public readonly ?int $declaredBytes = null,
+        public readonly ?string $declaredMime = null,
     ) {
     }
 }

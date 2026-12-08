@@ -1,14 +1,25 @@
-{# Still vacant / Taken for one of the caretaker's units (design §17).
-   Same effect as replying 1 / 2 to the SMS. `back` is where the page returns to. #}
-<div class="task__actions">
-    <form method="post" action="/my/listings/{{ l.publicId }}/confirm">
-        {{ csrf_field() }}
-        <input type="hidden" name="back" value="{{ back }}">
-        <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Still vacant</button>
-    </form>
-    <form method="post" action="/my/listings/{{ l.publicId }}/taken">
-        {{ csrf_field() }}
-        <input type="hidden" name="back" value="{{ back }}">
-        <button class="btn btn--sm btn--ghost" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} Taken</button>
-    </form>
+{# Actions for one of the caretaker's units (design §17).
+   Still vacant / Taken = same effect as replying 1 / 2 to the SMS — only for
+   statuses that can sit on the map. `back` is where the page returns to.
+   `urgent` (default true): the unit needs an answer now, so both buttons show and
+   "Still vacant" leads. Otherwise only a quiet "Mark taken": a unit confirmed
+   today needs no reminder. Every unit gets an Edit link. #}
+{% set urgent = urgent ?? true %}
+{% set answerable = l.statusCode in ['active', 'disputed'] %}
+<div class="task__actions{% if not urgent %} task__actions--quiet{% endif %}">
+    {% if answerable and urgent %}
+        <form method="post" action="/my/listings/{{ l.publicId }}/confirm">
+            {{ csrf_field() }}
+            <input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn--sm" type="submit">{% include 'components/icon.twig' with { name: 'circle-check' } only %} Still vacant</button>
+        </form>
+    {% endif %}
+    {% if answerable %}
+        <form method="post" action="/my/listings/{{ l.publicId }}/taken">
+            {{ csrf_field() }}
+            <input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn--sm btn--ghost" type="submit">{% include 'components/icon.twig' with { name: 'check' } only %} {{ urgent ? 'Taken' : 'Mark taken' }}</button>
+        </form>
+    {% endif %}
+    <a class="btn btn--sm btn--ghost" href="/my/listings/{{ l.publicId }}/edit">{% include 'components/icon.twig' with { name: 'pencil' } only %} Edit</a>
 </div>

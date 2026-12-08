@@ -113,4 +113,25 @@ final class Listing
     {
         return $this->photoKeys[0] ?? null;
     }
+
+    /** @return array<string, mixed> */
+    public function auditState(): array
+    {
+        return [
+            'status' => $this->statusCode,
+            'category' => $this->categoryCode,
+            'floor' => $this->floor,
+            'rent' => $this->rent,
+            'deposit_months' => $this->depositMonths,
+            'water_deposit' => $this->waterDeposit,
+            'power_deposit' => $this->powerDeposit,
+            'agent_fee' => $this->agentFee,
+            'viewing_fee' => $this->viewingFee,
+            'power_type' => $this->powerTypeCode,
+            'has_three_phase' => $this->hasThreePhase,
+            'frontage_m' => $this->frontageM,
+            'description' => $this->description,
+            'photos' => count($this->photoKeys),
+        ];
+    }
 }

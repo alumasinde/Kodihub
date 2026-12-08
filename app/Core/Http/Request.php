@@ -33,6 +33,8 @@ final class Request
         public readonly array $server = [],
         ?ArrayObject $attributes = null,
         public readonly array $files = [],
+        /** The unparsed body, read only for JSON requests (signed webhooks); '' otherwise. */
+        public readonly string $rawBody = '',
     ) {
         $normalized = [];
         foreach ($headers as $name => $value) {
@@ -68,7 +70,28 @@ final class Request
             cookies: $_COOKIE,
             server: $_SERVER,
             files: UploadedFile::fromGlobals($_FILES),
+            rawBody: self::jsonBody($headers),
         );
+    }
+
+    /** Bodies larger than this are not read (webhook payloads are a few KB). */
+    public const RAW_BODY_MAX = 262144;
+
+    /** @param array<string, string> $headers */
+    private static function jsonBody(array $headers): string
+    {
+        if (!str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/json')) {
+            return '';
+        }
+        $stream = fopen('php://input', 'rb');
+        if ($stream === false) {
+            return '';
+        }
+        // One byte over the cap tells an oversized body apart from one exactly at it.
+        $body = stream_get_contents($stream, self::RAW_BODY_MAX + 1);
+        fclose($stream);
+
+        return is_string($body) ? $body : '';
     }
 
     public function file(string $field): ?UploadedFile

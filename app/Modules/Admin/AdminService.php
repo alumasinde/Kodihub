@@ -99,40 +99,11 @@ final class AdminService
     }
 
     /**
-     * Removes password sign-in (lost laptop, staff leaving, suspected leak) and
-     * signs the account out everywhere. They can still sign in with an SMS code
-     * and set a new password, so this is a reset, not a lockout.
-     *
-     * @return 'password-removed'|'already'
-     */
-    public function removePassword(User $admin, User $target, ?string $note, AuditActor $actor): string
-    {
-        if ($target->id === $admin->id) {
-            throw HttpException::badRequest('Change your own password under Account security.');
-        }
-        if (!$target->hasPassword) {
-            return 'already';
-        }
-        $note = self::cleanNote($note);
-        $now = $this->clock->now();
-
-        $this->users->transaction(function () use ($admin, $target, $note, $actor, $now): void {
-            $this->users->setPasswordHash($target->id, null, $admin->id, $now);
-            $kicked = $this->sessions->deleteForUser($target->id);
-            $this->audit->record('user.password_removed', 'user', (string) $target->id, [
-                'note' => $note,
-                'sessions_killed' => $kicked,
-            ], $actor);
-        });
-
-        $this->notifications->send(Recipient::user($target->id, $target->phone), 'password_removed', []);
-
-        return 'password-removed';
-    }
-
-    /**
-     * Replace the account's roles with exactly this set. An admin cannot edit
-     * their own roles (lockout), and the last admin cannot lose the role.
+     * Replace the account's caretaker-side roles (caretaker, owner, agent,
+     * field agent) with exactly this set. Office roles (admin, moderator, editor)
+     * are never granted or removed here: they come only from the server console,
+     * so a stolen admin session cannot mint more admins. An admin cannot edit
+     * their own roles.
      *
      * @param list<string> $roles
      * @return 'saved'|'unchanged'
@@ -143,22 +114,25 @@ final class AdminService
             throw HttpException::badRequest('Another admin must change your roles.');
         }
         $roles = array_values(array_unique(array_map('strval', $roles)));
-        if ($roles === []) {
-            throw HttpException::badRequest('Pick at least one role.');
-        }
         foreach ($roles as $role) {
             if ($this->lookups->find(LookupTable::ROLES, $role) === null) {
                 throw HttpException::badRequest("Unknown role '{$role}'.");
             }
+        }
+        $office = array_values(array_intersect($target->roles, User::OFFICE_ROLES));
+        if (array_diff(array_intersect($roles, User::OFFICE_ROLES), $office) !== []) {
+            throw HttpException::badRequest('Admin, moderator and editor accounts are created on the server (staff:create), not here.');
+        }
+        // Office roles the account already has stay exactly as they are.
+        $roles = array_values(array_unique(array_merge(array_diff($roles, User::OFFICE_ROLES), $office)));
+        if ($roles === []) {
+            throw HttpException::badRequest('Pick at least one role.');
         }
         sort($roles);
         $before = $target->roles;
         sort($before);
         if ($roles === $before) {
             return 'unchanged';
-        }
-        if (in_array('admin', $before, true) && !in_array('admin', $roles, true) && $this->users->adminCount() <= 1) {
-            throw HttpException::badRequest('That would remove the last admin.');
         }
 
         $this->users->transaction(function () use ($target, $roles, $before, $actor): void {

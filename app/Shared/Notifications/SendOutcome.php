@@ -12,6 +12,7 @@ final class SendOutcome
         public readonly string $status,
         public readonly ?string $reason = null,
         public readonly int $delaySeconds = 0,
+        public readonly string $channel = 'sms',
     ) {
     }
 

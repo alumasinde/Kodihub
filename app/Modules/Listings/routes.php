@@ -18,6 +18,8 @@ return static function (Router $r, Container $c): void {
     $r->get('/my/listings', 'controller.my_listings@index', ['auth']);
     $r->get('/my/listings/new', 'controller.my_listings@createForm', ['auth']);
     $r->post('/my/listings', 'controller.my_listings@store', ['auth', 'rate:listing.new']);
+    $r->get('/my/listings/{id:[0-9A-Za-z]{26}}/edit', 'controller.my_listings@editForm', ['auth']);
+    $r->post('/my/listings/{id:[0-9A-Za-z]{26}}', 'controller.my_listings@update', ['auth', 'rate:my.write']);
 
     // Caretaker home (design §17). Ownership is checked in the controller (404 for others' units).
     $r->get('/my', 'controller.my_home@index', ['auth']);

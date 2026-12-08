@@ -12,6 +12,12 @@ final class User
     private const STAFF_ROLES = ['admin', 'moderator', 'field_agent', 'editor'];
 
     /**
+     * Office roles sign in with email + password only, and are granted only on the
+     * server (`staff:create`, `staff:roles`), never through a web page.
+     */
+    public const OFFICE_ROLES = ['admin', 'moderator', 'editor'];
+
+    /**
      * @param list<string> $roles
      * @param list<string> $permissions
      */

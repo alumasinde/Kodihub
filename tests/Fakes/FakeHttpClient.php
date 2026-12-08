@@ -31,9 +31,29 @@ final class FakeHttpClient implements HttpClient
         return $this->answer($url, $form, $headers);
     }
 
+    /** @var list<array<string, mixed>> JSON bodies, in order (postJson only). */
+    public array $json = [];
+
+    public function postJson(string $url, array $json, array $headers = []): HttpResponse
+    {
+        $this->json[] = $json;
+
+        return $this->answer($url, [], $headers);
+    }
+
     public function get(string $url, array $query = [], array $headers = []): HttpResponse
     {
         return $this->answer($url, $query, $headers);
+    }
+
+    /** @var list<array{method: string, url: string, headers: array<string, string>, body: string}> request() calls, in order. */
+    public array $requests = [];
+
+    public function request(string $method, string $url, array $headers = [], string $body = '', int $maxBytes = 1048576): HttpResponse
+    {
+        $this->requests[] = ['method' => $method, 'url' => $url, 'headers' => $headers, 'body' => $body];
+
+        return $this->answer($url, ['_method' => $method], $headers);
     }
 
     /**

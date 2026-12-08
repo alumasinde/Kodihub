@@ -21,7 +21,7 @@ final class Workspace
     }
 
     /**
-     * @return array{label: string, items: list<array{key: string, label: string, href: string, icon: string, badge: int, tab: bool, active: bool}>}
+     * @return array{label: string, items: list<array{key: string, label: string, href: string, icon: string, badge: int, group: string, tab: bool, active: bool}>}
      */
     public function for(User $user, string $path): array
     {
@@ -31,7 +31,7 @@ final class Workspace
         return ['label' => $user->isStaff() ? 'Staff' : 'Caretaker', 'items' => self::markTabs($items)];
     }
 
-    /** @return list<array{key: string, label: string, href: string, icon: string, badge: int}> */
+    /** @return list<array{key: string, label: string, href: string, icon: string, badge: int, group: string}> */
     private function caretaker(): array
     {
         return [
@@ -44,7 +44,7 @@ final class Workspace
         ];
     }
 
-    /** @return list<array{key: string, label: string, href: string, icon: string, badge: int}> */
+    /** @return list<array{key: string, label: string, href: string, icon: string, badge: int, group: string}> */
     private function staff(User $user): array
     {
         $items = [];
@@ -70,23 +70,36 @@ final class Workspace
         if ($user->hasRole('caretaker') || $user->hasRole('owner') || $user->hasRole('agent')) {
             $items[] = self::item('listings', 'My listings', '/my/listings', 'home');
         }
-        $items[] = self::item('security', 'Account security', '/account/security', 'key-round');
+        if ($user->isOfficeStaff()) {
+            $items[] = self::item('security', 'Account security', '/account/security', 'key-round');
+        }
         $items[] = self::item('account', 'Account', '/my/account', 'user');
 
-        return $items;
+        // Sidebar sections for the office (one long list reads as noise).
+        $groups = [
+            'overview' => 'Work', 'review' => 'Work', 'field' => 'Work',
+            'guides' => 'Content', 'landmarks' => 'Content',
+            'users' => 'Administration', 'audit' => 'Administration',
+            'listings' => 'You', 'security' => 'You', 'account' => 'You',
+        ];
+        if (!$user->isOfficeStaff()) {
+            return $items; // a field agent's few links need no headings
+        }
+
+        return array_values(array_map(static fn (array $item): array => ['group' => $groups[$item['key']] ?? ''] + $item, $items));
     }
 
-    /** @return array{key: string, label: string, href: string, icon: string, badge: int} */
+    /** @return array{key: string, label: string, href: string, icon: string, badge: int, group: string} */
     private static function item(string $key, string $label, string $href, string $icon, int $badge = 0): array
     {
-        return ['key' => $key, 'label' => $label, 'href' => $href, 'icon' => $icon, 'badge' => $badge];
+        return ['key' => $key, 'label' => $label, 'href' => $href, 'icon' => $icon, 'badge' => $badge, 'group' => ''];
     }
 
     /**
      * The item whose href is the longest prefix of the path (/admin/areas/x → Area guides, not Overview).
      *
-     * @param list<array{key: string, label: string, href: string, icon: string, badge: int}> $items
-     * @return list<array{key: string, label: string, href: string, icon: string, badge: int, active: bool}>
+     * @param list<array{key: string, label: string, href: string, icon: string, badge: int, group: string}> $items
+     * @return list<array{key: string, label: string, href: string, icon: string, badge: int, group: string, active: bool}>
      */
     private static function markActive(array $items, string $path): array
     {
@@ -110,8 +123,8 @@ final class Workspace
     }
 
     /**
-     * @param list<array{key: string, label: string, href: string, icon: string, badge: int, active: bool}> $items
-     * @return list<array{key: string, label: string, href: string, icon: string, badge: int, tab: bool, active: bool}>
+     * @param list<array{key: string, label: string, href: string, icon: string, badge: int, group: string, active: bool}> $items
+     * @return list<array{key: string, label: string, href: string, icon: string, badge: int, group: string, tab: bool, active: bool}>
      */
     private static function markTabs(array $items): array
     {

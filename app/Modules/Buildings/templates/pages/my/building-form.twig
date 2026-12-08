@@ -6,7 +6,7 @@
 
 {% block content %}
 <main class="page u-page-md">
-    <h2>{% include 'components/icon.twig' with { name: 'building-2' } only %} {{ building ? 'Edit ' ~ building.name : 'Add building' }}</h2>
+    <h1>{{ building ? 'Edit ' ~ building.name : 'Add building' }}</h1>
 
     {% if saved|default(false) %}
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Building saved.' } only %}

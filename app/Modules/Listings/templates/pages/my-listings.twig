@@ -1,12 +1,12 @@
 {% extends 'app.twig' %}
 
-{% block title %}My listings · {{ app.name }}{% endblock %}
+{% block title %}Listings · {{ app.name }}{% endblock %}
 
 {% block content %}
 <main class="page">
-    <div class="section-head u-flush-head">
-        <h2>{% include 'components/icon.twig' with { name: 'home' } only %} My listings</h2>
-        <a class="btn btn--sm u-ml-auto" href="/my/listings/new">
+    <div class="section-head">
+        <h1 class="u-flush-head">Listings</h1>
+        <a class="btn btn--sm u-ml-auto u-hide-sm" href="/my/listings/new">
             {% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy
         </a>
     </div>
@@ -18,57 +18,65 @@
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Sent for review, it goes on the map once approved.' } only %}
     {% endif %}
 
-    {% if listings is empty %}
+    {% if total == 0 %}
         <div class="card u-pad-lg u-center">
-            <h3 class="card__title">No listings yet</h3>
+            <h2 class="card__title">No listings yet</h2>
             <p class="muted">Post a vacant unit, renters in {{ app.launch_area }} will see it on the map.</p>
             <a class="btn" href="/my/listings/new">{% include 'components/icon.twig' with { name: 'plus' } only %} Post a vacancy</a>
         </div>
     {% else %}
-        <div class="u-stack">
-            {% for l in listings %}
-                <article class="card u-pad">
-                    <div class="u-row">
-                        <div class="u-grow">
-                            <h3 class="card__title">
-                                <a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a>
-                            </h3>
-                            <p class="card__meta">
-                                {% include 'components/icon.twig' with { name: 'map-pin' } only %} {{ l.areaName }}
-                                · <span class="mono">KSh {{ l.rent|number_format(0, '.', ',') }}/mo</span>
-                            </p>
+        <nav class="chips" aria-label="Show">
+            {% for key, label in { all: 'All', action: 'Needs you', live: 'Live', review: 'In review', closed: 'Closed' } %}
+                {% if key == 'all' or counts[key] > 0 or show == key %}
+                    <a class="chip{% if show == key %} chip--on{% endif %}" href="/my/listings{% if key != 'all' %}?show={{ key }}{% endif %}"{% if show == key %} aria-current="page"{% endif %}>
+                        {{ label }} <span class="chip__count">{{ counts[key] }}</span>
+                    </a>
+                {% endif %}
+            {% endfor %}
+        </nav>
+
+        {% if listings is empty %}
+            <p class="card u-pad muted">Nothing here right now.</p>
+        {% else %}
+            <ul class="task-list u-mt-2" role="list">
+                {% for l in listings %}
+                    {% set needs = urgent[l.id] is defined %}
+                    <li class="task unit{% if needs %} unit--needs{% endif %}">
+                        <div class="task__what">
+                            <a href="{{ l.url }}">{{ l.categoryLabel }} · {{ l.buildingName }}</a>
+                            <small>{{ l.areaName }} · <span class="mono">KSh {{ l.rent|number_format(0, '.', ',') }}/mo</span>{% if l.direct %} · direct deal{% endif %}</small>
                             <div class="card__badges">
-                                {% if l.isLive(now) %}
-                                    {% include 'components/badge.twig' with { label: l.verifiedAgo(now), tone: 'verified', icon: 'circle-check' } only %}
-                                {% elseif l.statusCode == 'pending_review' %}
-                                    {% include 'components/badge.twig' with { label: 'In review', tone: 'warn', icon: 'clock' } only %}
-                                {% elseif l.statusCode == 'disputed' %}
+                                {% if l.statusCode == 'disputed' %}
                                     {% include 'components/badge.twig' with { label: 'Hidden: renters say it is taken', tone: 'danger', icon: 'triangle-alert' } only %}
+                                {% elseif l.statusCode == 'active' and not l.isLive(now) %}
+                                    {% include 'components/badge.twig' with { label: 'Off the map', tone: 'danger', icon: 'triangle-alert' } only %}
+                                {% elseif l.isLive(now) %}
+                                    {% include 'components/badge.twig' with { label: l.verifiedAgo(now), tone: needs ? 'warn' : 'verified', icon: needs ? 'clock' : 'circle-check' } only %}
+                                {% elseif l.statusCode in ['pending_review', 'draft'] %}
+                                    {% include 'components/badge.twig' with { label: 'In review', tone: 'warn', icon: 'clock' } only %}
                                 {% elseif l.statusCode == 'taken' %}
                                     {% include 'components/badge.twig' with { label: 'Taken', tone: 'plain', icon: 'check' } only %}
-                                {% else %}
-                                    {% include 'components/badge.twig' with { label: l.statusCode, tone: 'plain', icon: 'clock' } only %}
+                                {% elseif l.statusCode == 'rejected' %}
+                                    {% include 'components/badge.twig' with { label: 'Not approved', tone: 'danger', icon: 'x' } only %}
                                 {% endif %}
-                                {% if l.direct %}{% include 'components/badge.twig' with { label: 'Direct deal', tone: 'ok', icon: 'handshake' } only %}{% endif %}
                                 {% set asked = renters[l.id]|default(0) %}
-                                {% if asked > 0 %}{% include 'components/badge.twig' with { label: asked ~ (asked == 1 ? ' renter' : ' renters') ~ ' asked for your number this week', tone: 'plain', icon: 'phone' } only %}{% endif %}
+                                {% if asked > 0 %}{% include 'components/badge.twig' with { label: asked ~ (asked == 1 ? ' renter' : ' renters') ~ ' this week', tone: 'plain', icon: 'phone' } only %}{% endif %}
                             </div>
                             {% if l.statusCode == 'disputed' %}
-                                <p class="muted">Renters say it is taken, so it is hidden. Still vacant? Tap below (or reply 1 to our SMS).</p>
-                            {% elseif l.statusCode == 'active' and not l.isLive(now) %}
-                                <p class="muted">Off the map: not confirmed for 7 days. Still vacant? Tap below and it goes back on.</p>
-                            {% endif %}
-                            {% if l.statusCode in ['active', 'disputed'] %}
-                                {% include 'partials/unit-actions.twig' with { l: l, back: '/my/listings' } only %}
+                                <small>Still vacant? Say so and it goes back on the map.</small>
+                            {% elseif needs and not l.isLive(now) %}
+                                <small>Not confirmed for 7 days. Still vacant? It goes straight back on.</small>
+                            {% elseif needs %}
+                                <small>Confirm now or it drops off the map at 7 days.</small>
+                            {% elseif l.statusCode == 'rejected' %}
+                                <small>Check the SMS we sent for the reason, then <a href="/my/listings/new">post it again</a>.</small>
                             {% endif %}
                         </div>
-                        <a class="btn btn--ghost btn--sm" href="{{ l.url }}">
-                            {% include 'components/icon.twig' with { name: 'external-link' } only %} View
-                        </a>
-                    </div>
-                </article>
-            {% endfor %}
-        </div>
+                        {% include 'partials/unit-actions.twig' with { l: l, back: '/my/listings', urgent: needs } only %}
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
     {% endif %}
 </main>
 {% endblock %}

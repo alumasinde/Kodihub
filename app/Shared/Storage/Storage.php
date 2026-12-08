@@ -10,7 +10,7 @@ namespace App\Shared\Storage;
  */
 interface Storage
 {
-    /** Code in storage_drivers: local | mysql | s3. */
+    /** Code in storage_drivers: local | mysql | r2. */
     public function driver(): string;
 
     public function put(string $key, string $contents, string $mime): void;
@@ -20,7 +20,7 @@ interface Storage
 
     public function has(string $key): bool;
 
-    /** Public URL: /files/{key} for local and MySQL, the CDN for S3. */
+    /** Public URL: /files/{key} for local and MySQL, R2_PUBLIC_URL for R2 (processed photos only). */
     public function url(string $key): string;
 
     /** Deleting a missing key is not an error. */

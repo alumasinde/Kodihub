@@ -199,6 +199,34 @@ final class BuildingRepository
         $db->exec("DELETE FROM building_place_distances WHERE building_id = {$buildingId} AND place_id NOT IN ({$marks})");
     }
 
+    /**
+     * Units per building for the caretaker's Buildings tab: open (live, hidden or
+     * in review) and closed (taken, rejected). Counts only, one query for all.
+     *
+     * @return array<int, array{open: int, closed: int}> building id => counts
+     */
+    public function unitCounts(int $caretakerId): array
+    {
+        $stmt = $this->db()->prepare(
+            "SELECT l.building_id,
+                    SUM(s.code IN ('taken', 'rejected')) AS closed,
+                    SUM(s.code NOT IN ('taken', 'rejected')) AS open
+             FROM listings l
+             JOIN buildings b ON b.id = l.building_id
+             JOIN " . LookupTable::LISTING_STATUSES . ' s ON s.id = l.status_id
+             WHERE b.caretaker_user_id = :uid AND b.deleted_at IS NULL AND l.deleted_at IS NULL
+             GROUP BY l.building_id'
+        );
+        $stmt->execute(['uid' => $caretakerId]);
+
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $out[(int) $row['building_id']] = ['open' => (int) $row['open'], 'closed' => (int) $row['closed']];
+        }
+
+        return $out;
+    }
+
     /** Display rows: "40 m to Ruaka stage". */
     /** @return list<array{place_type: string, place: string, distance_m: int}> */
     public function placeDistances(int $buildingId): array

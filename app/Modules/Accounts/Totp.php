@@ -44,20 +44,29 @@ final class Totp
         return str_pad((string) ($value % 10 ** self::DIGITS), self::DIGITS, '0', STR_PAD_LEFT);
     }
 
-    /** Accepts the current step and one step back (clock drift). */
+    /** Accepts the current step and one step either side (phone clocks drift). */
     public static function verify(string $base32Secret, string $code, int $timestamp): bool
     {
-        if (preg_match('/^\d{6}$/', $code) !== 1) {
-            return false;
-        }
+        return self::matchStep($base32Secret, $code, $timestamp) !== null;
+    }
 
-        for ($drift = 0; $drift <= 1; $drift++) {
-            if (hash_equals(self::code($base32Secret, $timestamp - $drift * self::STEP), $code)) {
-                return true;
+    /**
+     * The time step (counter) the code belongs to, or null. Callers store the
+     * step they accepted so the same code cannot be used twice (RFC 6238 §5.2).
+     */
+    public static function matchStep(string $base32Secret, string $code, int $timestamp): ?int
+    {
+        if (preg_match('/^\d{6}$/', $code) !== 1) {
+            return null;
+        }
+        $now = intdiv($timestamp, self::STEP);
+        foreach ([0, -1, 1] as $drift) {
+            if (hash_equals(self::code($base32Secret, ($now + $drift) * self::STEP), $code)) {
+                return $now + $drift;
             }
         }
 
-        return false;
+        return null;
     }
 
     private static function base32Encode(string $raw): string

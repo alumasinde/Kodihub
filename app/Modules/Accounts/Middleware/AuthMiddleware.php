@@ -14,11 +14,10 @@ use App\Modules\Accounts\AuthService;
 use App\Modules\Accounts\User;
 use App\Modules\Accounts\UserRepository;
 use App\Shared\Support\Clock;
-use App\Shared\Support\Time;
 
 /**
  * Route middleware 'auth': resolves the signed-in user, checks the session row
- * (idle timeout + not suspended), touches last_seen_at, and attaches 'user' and
+ * (idle timeout, absolute age, staff browser binding, not suspended), touches last_seen_at, and attaches 'user' and
  * 'user_id' request attributes. Anonymous GETs redirect to /login; htmx requests
  * get HX-Redirect (a 303 inside the XHR would only retarget the swap); other
  * anonymous writes get 401.
@@ -41,7 +40,7 @@ final class AuthMiddleware implements Middleware
     public function handle(Request $request, callable $next): Response
     {
         $session = $request->attribute('session');
-        $user = $session instanceof Session ? $this->resolve($session) : null;
+        $user = $session instanceof Session ? $this->resolve($session, $request) : null;
 
         if ($user === null && !$this->required) {
             return $next($request);
@@ -77,7 +76,7 @@ final class AuthMiddleware implements Middleware
         return $response;
     }
 
-    private function resolve(Session $session): ?User
+    private function resolve(Session $session, Request $request): ?User
     {
         $userId = $session->get('user_id');
         if (!is_scalar($userId)) {
@@ -96,15 +95,14 @@ final class AuthMiddleware implements Middleware
             return null;
         }
 
-        $now = $this->clock->now();
-        $idle = $this->auth->idleSeconds($user);
-        if (Time::fromDb((string) $row['last_seen_at']) < $now->modify("-{$idle} seconds")
-            || Time::fromDb((string) $row['expires_at']) <= $now) {
+        if (!$this->auth->sessionIsValid($user, $row, $request)) {
             $this->sessions->delete($session->id());
 
             return null;
         }
 
+        $now = $this->clock->now();
+        $idle = $this->auth->idleSeconds($user);
         $this->sessions->touch($session->id(), $now, $now->modify("+{$idle} seconds"));
 
         return $user;

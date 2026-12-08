@@ -23,9 +23,11 @@ use App\Shared\Audit\AuditActor;
 use App\Shared\Support\PublicId;
 
 /**
- * Staff email + password sign-in: always followed by TOTP, one message for every
- * failure, locks after 5 wrong tries, changing it needs a fresh authenticator code
- * and signs out other devices, admins can remove it.
+ * Office staff email + password sign-in (design §7): always followed by TOTP, one
+ * message for every failure, locks after 5 wrong tries, changing it needs a fresh
+ * authenticator code and signs out other devices. Passwords are first set through
+ * a one-time setup link from `staff:create`; field agents and caretakers never
+ * use passwords.
  */
 final class StaffPasswordDatabaseTest extends DatabaseTestCase
 {
@@ -103,7 +105,16 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
         }
         self::assertCount(1, array_unique($messages), 'unknown email and wrong password look the same');
 
-        // A caretaker with a hash (e.g. demoted staff) cannot use it.
+        // Field agents sign in by phone: a hash on their row is ignored.
+        $this->users->syncRoles($staff->id, ['field_agent']);
+        try {
+            $this->auth->checkPassword($staff->email, self::PASSWORD, $this->request());
+            self::fail('field agents do not use passwords');
+        } catch (AuthError $e) {
+            self::assertSame(AuthError::badPassword()->getMessage(), $e->getMessage());
+        }
+
+        // Nor does a caretaker with a hash (e.g. demoted staff).
         $this->users->syncRoles($staff->id, ['caretaker']);
         $this->expectExceptionObject(AuthError::badPassword());
         $this->auth->checkPassword($staff->email, self::PASSWORD, $this->request());
@@ -139,9 +150,18 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
 
     public function testChangingCredentialsNeedsTotpAndSignsOutOtherDevices(): void
     {
-        $staff = $this->enrolledStaff('field_agent');
+        $staff = $this->enrolledStaff('editor');
         $secret = $this->secrets[$staff->id];
-        $email = 'agent-' . bin2hex(random_bytes(4)) . '@example.com';
+        $email = 'editor-' . bin2hex(random_bytes(4)) . '@example.com';
+
+        // Field agents have no password to change.
+        $agent = $this->enrolledStaff('field_agent');
+        try {
+            $this->auth->updateCredentials($agent, $email, self::PASSWORD, self::PASSWORD, $this->totp($this->secrets[$agent->id]), new Session(new FileSessionStore(sys_get_temp_dir() . '/kh-test-sessions'), 'x', [], 60, false), $this->request());
+            self::fail('field agents sign in by phone');
+        } catch (AuthError $e) {
+            self::assertStringContainsString('office staff', $e->getMessage());
+        }
         $store = new FileSessionStore(sys_get_temp_dir() . '/kh-test-sessions');
         $here = new Session($store, $store->newId(), [], 1800, false);
         $there = new Session($store, $store->newId(), [], 1800, false);
@@ -191,19 +211,82 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
         $store->delete($there->id());
     }
 
-    public function testAdminRemovesPassword(): void
+    public function testSetupLinkSetsThePasswordOnceAndExpires(): void
     {
-        [$staff] = $this->staffWithPassword('moderator');
+        $staff = $this->staff('moderator');
+        $this->users->setEmail($staff->id, 'mod-' . bin2hex(random_bytes(5)) . '@example.com', null, $this->clock->now());
+        $staff = $this->reloadUser($staff);
+        $actor = AuditActor::system('test');
+
+        // Phone accounts never get one.
+        try {
+            $this->auth->issueSetupLink($this->caretaker(), $actor);
+            self::fail('caretakers have no password');
+        } catch (AuthError) {
+        }
+
+        $token = $this->auth->issueSetupLink($staff, $actor);
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $token);
+        self::assertFalse(self::scalar($this->db(), 'SELECT 1 FROM users WHERE password_setup_hash = ?', [$token]), 'only a keyed hash is stored');
+        self::assertSame($staff->id, $this->auth->setupLinkUser($token)?->id);
+        self::assertNull($this->auth->setupLinkUser('x' . substr($token, 1)));
+        self::assertNull($this->auth->setupLinkUser('../../etc'));
+
+        foreach ([['short', 'short'], [self::PASSWORD, self::PASSWORD . 'x']] as [$pw, $confirm]) {
+            try {
+                $this->auth->completeSetup($token, $pw, $confirm, $this->request());
+                self::fail('should refuse');
+            } catch (AuthError) {
+            }
+        }
+        self::assertNotNull($this->auth->setupLinkUser($token), 'a refused password does not use up the link');
+
+        $done = $this->auth->completeSetup($token, self::PASSWORD, self::PASSWORD, $this->request());
+        self::assertTrue($done->hasPassword);
+        self::assertSame($staff->id, $this->auth->checkPassword($staff->email, self::PASSWORD, $this->request())->id);
+        try {
+            $this->auth->completeSetup($token, 'another long passphrase', 'another long passphrase', $this->request());
+            self::fail('a link works once');
+        } catch (AuthError $e) {
+            self::assertSame(AuthError::badSetupLink()->getMessage(), $e->getMessage());
+        }
+
+        // A newer link replaces the older one, and links expire.
+        $old = $this->auth->issueSetupLink($staff, $actor);
+        $new = $this->auth->issueSetupLink($staff, $actor);
+        self::assertNull($this->auth->setupLinkUser($old));
+        $this->db()->prepare('UPDATE users SET password_setup_expires_at = ? WHERE id = ?')
+            ->execute([$this->clock->now()->modify('-1 second')->format('Y-m-d H:i:s'), $staff->id]);
+        self::assertNull($this->auth->setupLinkUser($new));
+        $this->expectExceptionObject(AuthError::badSetupLink());
+        $this->auth->completeSetup($new, 'another long passphrase', 'another long passphrase', $this->request());
+    }
+
+    public function testBackOfficeCannotGrantOfficeRoles(): void
+    {
         $admin = $this->staff('admin');
+        $target = $this->caretaker();
         $service = new AdminService($this->users, $this->authSessions, $this->notifications($this->db(), $this->clock), $this->audit($this->db(), $this->clock), $this->lookups($this->db()), $this->clock);
         $actor = new AuditActor($admin->id, null, 'test');
 
-        self::assertSame('password-removed', $service->removePassword($admin, $staff, 'left the team', $actor));
-        self::assertFalse($this->reloadUser($staff)->hasPassword);
-        self::assertSame('password_removed', $this->lastTemplate($staff->phone->e164()));
-        self::assertSame('already', $service->removePassword($admin, $this->reloadUser($staff), null, $actor));
-        $this->expectExceptionObject(AuthError::badPassword());
-        $this->auth->checkPassword($staff->email, self::PASSWORD, $this->request());
+        foreach (['admin', 'moderator', 'editor'] as $office) {
+            try {
+                $service->setRoles($admin, $target, ['caretaker', $office], $actor);
+                self::fail("granted {$office} from the web");
+            } catch (\App\Core\Http\HttpException $e) {
+                self::assertStringContainsString('staff:create', $e->getMessage());
+            }
+        }
+        self::assertSame(['caretaker'], $this->reloadUser($target)->roles);
+
+        // Field-side roles still change here; an office role already held is kept untouched.
+        self::assertSame('saved', $service->setRoles($admin, $target, ['caretaker', 'field_agent'], $actor));
+        $mod = $this->staff('moderator');
+        self::assertSame('saved', $service->setRoles($admin, $mod, ['caretaker'], $actor));
+        $roles = $this->reloadUser($mod)->roles;
+        sort($roles);
+        self::assertSame(['caretaker', 'moderator'], $roles);
+        self::assertSame('unchanged', $service->setRoles($admin, $this->reloadUser($mod), ['caretaker'], $actor));
     }
 
     public function testPasswordSignInOverHttpStillNeedsTotp(): void
@@ -271,7 +354,7 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
         self::assertStringNotContainsString('Password1234', $weak->body(), 'passwords are never echoed');
         $strong = $send('POST', '/account/security', [
             '_token' => $token($weak), 'email' => $email, 'password' => 'river tea lantern ninety', 'password_confirm' => 'river tea lantern ninety',
-            'code' => Totp::code($this->secrets[$staff->id], time()),
+            'code' => Totp::code($this->secrets[$staff->id], time() + 30), // sign-in spent this step's code
         ]);
         self::assertSame(303, $strong->status());
         self::assertSame('/account/security?done=saved', $strong->headers()['Location'] ?? null);
@@ -284,6 +367,149 @@ final class StaffPasswordDatabaseTest extends DatabaseTestCase
 
         // Caretakers have no security page.
         self::assertSame(403, $this->browserAs($this->caretaker())['get']('/account/security')->status());
+    }
+
+    public function testSetupLinkOverHttpThenAuthenticatorThenSignedIn(): void
+    {
+        [$send, $token, $kernel] = $this->anonymousBrowser();
+        $auth = $kernel->container()->get('auth');
+        self::assertInstanceOf(AuthService::class, $auth);
+        $staff = $this->staff('editor');
+        $email = 'editor-' . bin2hex(random_bytes(5)) . '@example.com';
+        $this->users->setEmail($staff->id, $email, null, $this->clock->now());
+        $link = $auth->issueSetupLink($this->reloadUser($staff), AuditActor::system('test'));
+
+        self::assertSame(410, $send('GET', '/staff/setup/' . str_repeat('A', 43))->status(), 'unknown link');
+        $page = $send('GET', '/staff/setup/' . $link);
+        self::assertSame(200, $page->status());
+        self::assertSame('no-referrer', $page->headers()['Referrer-Policy'] ?? null);
+        self::assertSame('no-store', $page->headers()['Cache-Control'] ?? null);
+        self::assertStringContainsString($email, $page->body());
+
+        $mismatch = $send('POST', '/staff/setup/' . $link, ['_token' => $token($page), 'password' => self::PASSWORD, 'password_confirm' => 'nope']);
+        self::assertSame(422, $mismatch->status());
+        $ok = $send('POST', '/staff/setup/' . $link, ['_token' => $token($mismatch), 'password' => self::PASSWORD, 'password_confirm' => self::PASSWORD]);
+        self::assertSame(303, $ok->status());
+        self::assertSame('/login/totp', $ok->headers()['Location'] ?? null);
+        self::assertSame(303, $send('GET', '/admin')->status(), 'not signed in before the authenticator');
+
+        // First sign-in enrolls the authenticator, labelled with the email, then lands on the workspace.
+        $enroll = $send('GET', '/login/totp');
+        self::assertSame(1, preg_match('/<code class="u-code-block">([A-Z2-7]+)<\/code>/', $enroll->body(), $m));
+        self::assertStringContainsString(rawurlencode($email), $enroll->body());
+        $done = $send('POST', '/login/totp', ['_token' => $token($enroll), 'code' => Totp::code($m[1] ?? '', time())]);
+        self::assertSame(303, $done->status());
+        self::assertSame('/admin', $done->headers()['Location'] ?? null);
+        self::assertSame(200, $send('GET', '/admin')->status());
+        self::assertSame('setup_link', (string) self::scalar(
+            $this->db(),
+            "SELECT JSON_UNQUOTE(JSON_EXTRACT(changes, '$.method')) FROM audit_logs WHERE action = 'user.logged_in' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            [$staff->publicId],
+        ));
+        self::assertSame(410, $send('GET', '/staff/setup/' . $link)->status(), 'used up');
+    }
+
+    public function testPhoneSignInOverHttp(): void
+    {
+        [$send, $token, $kernel] = $this->anonymousBrowser();
+        $hasher = $kernel->container()->get('hasher');
+        self::assertInstanceOf(Hasher::class, $hasher);
+        $phone = self::freshPhone();
+        $this->fxPhones[] = $phone;
+        $national = '0' . substr($phone, 4, 3) . ' ' . substr($phone, 7, 3) . ' ' . substr($phone, 10);
+
+        $form = $send('GET', '/login');
+        $sent = $send('POST', '/login/code', ['_token' => $token($form), 'phone' => $national, 'rendered_at' => (string) (time() - 10), 'next' => '/']);
+        self::assertSame(303, $sent->status());
+        self::assertSame('/login/verify', $sent->headers()['Location'] ?? null);
+
+        // The code page counts down to "Send a new code"; asking early is refused.
+        $verify = $send('GET', '/login/verify');
+        self::assertStringContainsString('Send a new code in', $verify->body());
+        self::assertSame(429, $send('POST', '/login/resend', ['_token' => $token($verify)])->status());
+
+        // Swap in a code we know (only its hash is stored), then type it the way people paste it.
+        $this->db()->prepare('UPDATE login_codes SET code_hash = ? WHERE phone_e164 = ?')
+            ->execute([$hasher->keyed('login|' . $phone . '|246810'), $phone]);
+        $in = $send('POST', '/login/verify', ['_token' => $token($verify), 'code' => '246 810', 'first_name' => 'Jane', 'last_name' => 'Muthoni']);
+        self::assertSame(303, $in->status());
+        self::assertSame('/my', $in->headers()['Location'] ?? null);
+        self::assertSame(200, $send('GET', '/my')->status());
+        $this->db()->prepare('DELETE FROM login_codes WHERE phone_e164 = ?')->execute([$phone]);
+    }
+
+    public function testAnAuthenticatorCodeWorksOnce(): void
+    {
+        $staff = $this->enrolledStaff('moderator');
+        $code = $this->totp($this->secrets[$staff->id]);
+
+        $this->auth->verifyTotp($staff, $code, $this->request());
+        try {
+            $this->auth->verifyTotp($staff, $code, $this->request());
+            self::fail('a used code was accepted again');
+        } catch (AuthError) {
+            self::addToAssertionCount(1);
+        }
+
+        // An older step (still inside the drift window) is refused once a newer one was used.
+        $previous = Totp::code($this->secrets[$staff->id], $this->clock->now()->getTimestamp() - 30);
+        $this->expectException(AuthError::class);
+        $this->auth->verifyTotp($staff, $previous, $this->request());
+    }
+
+    public function testSessionsHaveAnAbsoluteAgeAndStaffAreBoundToTheirBrowser(): void
+    {
+        $staff = $this->enrolledStaff('moderator');
+        $caretaker = $this->reloadUser($this->caretaker());
+        $hasher = new Hasher('0000000000000000000000000000000000000000000000000000000000000001');
+        $now = $this->clock->now();
+        $row = static fn (string $createdAgo, string $ua): array => [
+            'last_seen_at' => \App\Shared\Support\Time::toDb($now),
+            'expires_at' => \App\Shared\Support\Time::toDb($now->modify('+10 minutes')),
+            'created_at' => \App\Shared\Support\Time::toDb($now->modify('-' . $createdAgo)),
+            'user_agent_hash' => $hasher->keyed('ua|' . $ua),
+        ];
+
+        self::assertTrue($this->auth->sessionIsValid($staff, $row('1 hour', 'phpunit'), $this->request()));
+        self::assertFalse($this->auth->sessionIsValid($staff, $row('13 hours', 'phpunit'), $this->request()), 'staff: 12 h at most');
+        self::assertFalse($this->auth->sessionIsValid($staff, $row('1 hour', 'Other browser'), $this->request()), 'staff cookie from another browser');
+
+        // Caretakers keep their session across browser updates, for 30 days.
+        self::assertTrue($this->auth->sessionIsValid($caretaker, $row('20 days', 'Other browser'), $this->request()));
+        self::assertFalse($this->auth->sessionIsValid($caretaker, $row('31 days', 'phpunit'), $this->request()));
+    }
+
+    /**
+     * A signed-out browser that keeps its cookies, plus a CSRF token reader.
+     *
+     * @return array{0: \Closure(string, string, array<string, string>=): Response, 1: \Closure(Response): string, 2: Kernel}
+     */
+    private function anonymousBrowser(): array
+    {
+        $kernel = new Kernel(dirname(__DIR__, 2));
+        $kernel->boot();
+        $cookies = [];
+        $server = ['REMOTE_ADDR' => '10.79.' . random_int(0, 255) . '.' . random_int(1, 254)];
+        $send = function (string $method, string $path, array $body = []) use ($kernel, &$cookies, $server): Response {
+            $response = $kernel->handle(new Request($method, $path, [], $body, ['User-Agent' => 'phpunit'], $cookies, $server));
+            foreach ($response->cookies() as $cookie) {
+                [$pair] = explode(';', $cookie, 2);
+                [$name, $value] = explode('=', $pair, 2);
+                $cookies[rawurldecode($name)] = rawurldecode($value);
+                if ($value !== '') {
+                    $this->fxSessions[] = rawurldecode($value);
+                }
+            }
+
+            return $response;
+        };
+        $token = static function (Response $r): string {
+            preg_match('/name="_token" value="([^"]+)"/', $r->body(), $m);
+
+            return $m[1] ?? '';
+        };
+
+        return [$send, $token, $kernel];
     }
 
     /** @var array<int, string> */

@@ -4,7 +4,7 @@
 {% block content %}
 <main class="page u-page-sm">
     <h1>Account security</h1>
-    <p class="muted">Staff can sign in with an SMS code or with email and password. Both are followed by your authenticator code.</p>
+    <p class="muted">You sign in with your email and password, then your authenticator code. Changing either needs a fresh authenticator code. Phone codes never sign in a staff account.</p>
 
     {% if done == 'saved' %}
         {% include 'components/toast.twig' with { tone: 'ok', message: 'Saved. Other devices were signed out, and we sent an SMS to your phone.' } only %}
@@ -16,7 +16,7 @@
     {% endif %}
 
     <div class="card u-pad">
-        <p><b>Phone</b> <span class="mono">{{ account.phone.e164 }}</span></p>
+        <p><b>Phone</b> <span class="mono">{{ account.phone.e164 }}</span> <small class="muted">(security alerts only)</small></p>
         <p><b>Email</b> {{ account.email ?: 'not set' }}</p>
         <p><b>Password</b> {{ account.hasPassword ? 'set' : 'not set' }}</p>
         <p><b>Authenticator</b> {{ account.totpEnrolled ? 'on' : 'off' }}</p>

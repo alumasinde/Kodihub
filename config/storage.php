@@ -5,16 +5,20 @@ declare(strict_types=1);
 use App\Core\Env;
 
 return [
-    'driver' => Env::string('STORAGE_DRIVER', 'local'), // s3 | mysql | local
+    'driver' => Env::string('STORAGE_DRIVER', 'local'), // r2 | mysql | local
     'local' => [
         'path' => dirname(__DIR__) . '/var/storage',
     ],
-    's3' => [
-        'bucket' => Env::string('S3_BUCKET', ''),
-        'region' => Env::string('S3_REGION', 'af-south-1'),
-        'key' => Env::string('S3_KEY', ''),
-        'secret' => Env::string('S3_SECRET', ''),
-        'cdn_url' => Env::string('S3_CDN_URL', ''),
+    // Cloudflare R2 (design §7): processed photos in `bucket` (public via public_url),
+    // unchecked uploads in `incoming_bucket` (private, lifecycle-deleted after a day).
+    'r2' => [
+        'account_id' => Env::string('R2_ACCOUNT_ID', ''),
+        'access_key_id' => Env::string('R2_ACCESS_KEY_ID', ''),
+        'secret_access_key' => Env::string('R2_SECRET_ACCESS_KEY', ''),
+        'bucket' => Env::string('R2_BUCKET', ''),
+        'incoming_bucket' => Env::string('R2_INCOMING_BUCKET', ''),
+        'public_url' => Env::string('R2_PUBLIC_URL', ''),
+        'timeout' => 60, // seconds for one object request
     ],
     'upload' => [
         'max_bytes' => 8 * 1024 * 1024,

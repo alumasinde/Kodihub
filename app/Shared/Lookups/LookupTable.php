@@ -31,6 +31,7 @@ final class LookupTable
     public const PERMISSIONS = 'permissions';
     public const AREA_LEVELS = 'area_levels';
     public const LANDMARK_TYPES = 'landmark_types';
+    public const PROVIDER_TEMPLATE_STATUSES = 'provider_template_statuses';
 
     public const ALL = [
         self::PROPERTY_KINDS,
@@ -52,6 +53,7 @@ final class LookupTable
         self::PERMISSIONS,
         self::AREA_LEVELS,
         self::LANDMARK_TYPES,
+        self::PROVIDER_TEMPLATE_STATUSES,
     ];
 
     /** Extra integer columns per table (parent links). */

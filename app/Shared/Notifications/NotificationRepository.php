@@ -39,12 +39,16 @@ final class NotificationRepository
         string $status,
         ?string $reason,
         DateTimeImmutable $now,
+        ?string $fallbackBody = null,
+        ?int $fallbackOf = null,
     ): int {
         $this->db()->prepare(
             'INSERT INTO notifications
-                (user_id, phone_e164, channel_id, template_id, template_code, status_id, failed_reason, queued_at, created_at)
-             VALUES (:user_id, :phone, :channel_id, :template_id, :code, :status_id, :reason, :queued_at, :created_at)'
+                (user_id, phone_e164, channel_id, template_id, template_code, status_id, failed_reason, fallback_of_id, fallback_body, queued_at, created_at)
+             VALUES (:user_id, :phone, :channel_id, :template_id, :code, :status_id, :reason, :fallback_of, :fallback_body, :queued_at, :created_at)'
         )->execute([
+            'fallback_of' => $fallbackOf,
+            'fallback_body' => $fallbackBody,
             'user_id' => $userId,
             'phone' => $phone,
             'channel_id' => $this->channelId($channel),
@@ -59,11 +63,12 @@ final class NotificationRepository
         return (int) $this->db()->lastInsertId();
     }
 
-    /** @return array{id: int, user_id: int|null, phone: string, channel: string, template_code: string, status: string, provider_ref: string|null}|null */
+    /** @return array{id: int, user_id: int|null, phone: string, channel: string, template_code: string, status: string, provider_ref: string|null, has_fallback: bool}|null */
     public function find(int $id): ?array
     {
         $stmt = $this->db()->prepare(
-            'SELECT id, user_id, phone_e164, channel_id, template_code, status_id, provider_ref FROM notifications WHERE id = :id'
+            'SELECT id, user_id, phone_e164, channel_id, template_code, status_id, provider_ref, fallback_body IS NOT NULL AS has_fallback
+             FROM notifications WHERE id = :id'
         );
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -79,6 +84,7 @@ final class NotificationRepository
             'template_code' => (string) $row['template_code'],
             'status' => $this->lookups->code(LookupTable::NOTIFICATION_STATUSES, (int) $row['status_id']),
             'provider_ref' => $row['provider_ref'] === null ? null : (string) $row['provider_ref'],
+            'has_fallback' => (bool) $row['has_fallback'],
         ];
     }
 
@@ -93,6 +99,7 @@ final class NotificationRepository
             'phone' => $phone,
             'since' => Time::toDb($since),
             'suppressed' => $this->statusId('suppressed'),
+            'fell_back' => $this->statusId('fell_back'),
         ];
         $exempt = '';
         foreach ($exemptCodes as $i => $code) {
@@ -102,7 +109,7 @@ final class NotificationRepository
 
         $stmt = $this->db()->prepare(
             'SELECT COUNT(*) FROM notifications
-             WHERE phone_e164 = :phone AND queued_at > :since AND status_id <> :suppressed'
+             WHERE phone_e164 = :phone AND queued_at > :since AND status_id NOT IN (:suppressed, :fell_back)'
             . ($exempt === '' ? '' : " AND template_code NOT IN ({$exempt})")
         );
         $stmt->execute($params);
@@ -110,13 +117,122 @@ final class NotificationRepository
         return (int) $stmt->fetchColumn();
     }
 
-    public function markSent(int $id, string $providerRef, ?string $cost, DateTimeImmutable $at): bool
+    /** $fallbackDue: for a WhatsApp message with an SMS copy, when to send that copy if no delivery report came. */
+    public function markSent(int $id, string $providerRef, ?string $cost, DateTimeImmutable $at, ?DateTimeImmutable $fallbackDue = null): bool
     {
-        return $this->transition($id, 'queued', 'sent', [
+        $fields = [
             'provider_ref' => mb_substr($providerRef, 0, 120),
             'cost' => $cost,
             'sent_at' => Time::toDb($at),
+        ];
+        if ($fallbackDue !== null) {
+            $fields['fallback_due_at'] = Time::toDb($fallbackDue);
+        }
+
+        return $this->transition($id, 'queued', 'sent', $fields);
+    }
+
+    /**
+     * A row about to fall back to SMS, locked FOR UPDATE inside the caller's transaction,
+     * so a delivery report and the fallback sweep cannot both act on it.
+     *
+     * @return array{id: int, user_id: int|null, phone: string, channel: string, template_code: string, status: string, fallback_body: string|null}|null
+     */
+    public function lockForFallback(int $id): ?array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT id, user_id, phone_e164, channel_id, template_code, status_id, fallback_body FROM notifications WHERE id = :id FOR UPDATE'
+        );
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $row['id'],
+            'user_id' => $row['user_id'] === null ? null : (int) $row['user_id'],
+            'phone' => (string) $row['phone_e164'],
+            'channel' => $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $row['channel_id']),
+            'template_code' => (string) $row['template_code'],
+            'status' => $this->lookups->code(LookupTable::NOTIFICATION_STATUSES, (int) $row['status_id']),
+            'fallback_body' => $row['fallback_body'] === null ? null : (string) $row['fallback_body'],
+        ];
+    }
+
+    /** $from -> fell_back (or failed when there is no SMS copy); the copy and the due time are cleared. */
+    public function endWhatsApp(int $id, string $from, string $to, string $reason): bool
+    {
+        $stmt = $this->db()->prepare(
+            'UPDATE notifications SET status_id = :to_status, failed_reason = :reason, fallback_due_at = NULL, fallback_body = NULL
+             WHERE id = :id AND status_id = :from_status'
+        );
+        $stmt->execute([
+            'to_status' => $this->statusId($to),
+            'reason' => mb_substr($reason, 0, self::REASON_MAX),
+            'id' => $id,
+            'from_status' => $this->statusId($from),
         ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /** @return list<int> WhatsApp messages still not delivered past their fallback time, oldest first. */
+    public function dueFallbacks(DateTimeImmutable $now, int $limit): array
+    {
+        $stmt = $this->db()->prepare(
+            'SELECT id FROM notifications WHERE fallback_due_at <= :now AND status_id = :sent
+             ORDER BY fallback_due_at LIMIT ' . max(1, min($limit, 1000))
+        );
+        $stmt->execute(['now' => Time::toDb($now), 'sent' => $this->statusId('sent')]);
+
+        return array_values(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+    }
+
+    /** @return array{id: int, user_id: int|null, channel: string, status: string}|null */
+    public function findByRef(string $providerRef): ?array
+    {
+        $stmt = $this->db()->prepare('SELECT id, user_id, channel_id, status_id FROM notifications WHERE provider_ref = :ref');
+        $stmt->execute(['ref' => $providerRef]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $row['id'],
+            'user_id' => $row['user_id'] === null ? null : (int) $row['user_id'],
+            'channel' => $this->lookups->code(LookupTable::NOTIFICATION_CHANNELS, (int) $row['channel_id']),
+            'status' => $this->lookups->code(LookupTable::NOTIFICATION_STATUSES, (int) $row['status_id']),
+        ];
+    }
+
+    /**
+     * WhatsApp "delivered" or "read": the SMS copy is no longer needed. Only moves forward
+     * (sent -> delivered -> read); a report for a message that already fell back changes nothing.
+     */
+    public function recordWhatsAppSeen(string $providerRef, bool $read, DateTimeImmutable $at): bool
+    {
+        $from = $read ? [$this->statusId('sent'), $this->statusId('delivered')] : [$this->statusId('sent')];
+        $stmt = $this->db()->prepare(
+            'UPDATE notifications
+             SET status_id = :to_status, delivered_at = COALESCE(delivered_at, :at), read_at = ' . ($read ? 'COALESCE(read_at, :at2)' : 'read_at') . ',
+                 fallback_due_at = NULL, fallback_body = NULL
+             WHERE provider_ref = :ref AND status_id IN (' . implode(',', $from) . ')'
+        );
+        $params = ['to_status' => $this->statusId($read ? 'read' : 'delivered'), 'at' => Time::toDb($at), 'ref' => $providerRef];
+        if ($read) {
+            $params['at2'] = Time::toDb($at);
+        }
+        $stmt->execute($params);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    public function setProviderError(int $id, string $error): void
+    {
+        $this->db()->prepare('UPDATE notifications SET provider_error = :error WHERE id = :id')
+            ->execute(['error' => mb_substr($error, 0, 120), 'id' => $id]);
     }
 
     /** queued -> failed or suppressed, with the reason. */

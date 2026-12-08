@@ -32,7 +32,23 @@ final class AuthError extends RuntimeException
     /** One message for unknown email, wrong password, locked, suspended or non-staff: nothing leaks. */
     public static function badPassword(): self
     {
-        return new self('Email or password is not right. After 5 wrong tries, password sign-in locks for 30 minutes; you can still sign in with an SMS code.');
+        return new self('Email or password is not right. After 5 wrong tries, sign-in locks for 30 minutes. Locked out? Ask an admin for a new setup link.');
+    }
+
+    public static function suspended(): self
+    {
+        return new self('This account is suspended. Contact KodiHub support.');
+    }
+
+    public static function tooManySends(): self
+    {
+        return new self('Too many codes for this number. Wait a few minutes, then try again.');
+    }
+
+    /** Setup link unknown, used or expired: one message, nothing about which. */
+    public static function badSetupLink(): self
+    {
+        return new self('This setup link has expired or was already used. Ask an admin for a new one.');
     }
 
     public static function invalid(string $message): self

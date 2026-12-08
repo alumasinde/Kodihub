@@ -13,6 +13,9 @@ return static function (Router $r, Container $c): void {
     // Africa's Talking callbacks: IP allow-list + secret, no CSRF (skipped for /hooks/).
     $r->post('/hooks/sms/inbound', 'controller.sms_webhook@inbound', ['rate:hooks']);
     $r->post('/hooks/sms/delivery', 'controller.sms_webhook@delivery', ['rate:hooks']);
+    // Meta WhatsApp (design §18): verify token on GET, HMAC signature on POST; 404 while WHATSAPP_GATEWAY=off.
+    $r->get('/hooks/whatsapp', 'controller.whatsapp_webhook@verify', ['rate:hooks']);
+    $r->post('/hooks/whatsapp', 'controller.whatsapp_webhook@receive', ['rate:hooks']);
 
     // Photo uploads (design §7): signed-in users only.
     $r->post('/uploads/sign', 'controller.uploads@sign', ['auth', 'rate:upload']);

@@ -13,7 +13,10 @@ use App\Shared\Support\PublicId;
 /** Validated listing form input; the service only sees clean values. */
 final class ListingData
 {
-    /** @param list<string> $photoIds Upload-session public ids, already uploaded and processed. */
+    /**
+     * @param list<string> $photoIds       Upload-session public ids, already uploaded and processed.
+     * @param list<int>    $removePhotoIds listing_photos ids to drop (edit form only).
+     */
     private function __construct(
         public readonly string $categoryCode,
         public readonly ?string $floor,
@@ -28,6 +31,7 @@ final class ListingData
         public readonly ?float $frontageM,
         public readonly ?string $description,
         public readonly array $photoIds,
+        public readonly array $removePhotoIds,
     ) {
     }
 
@@ -93,6 +97,16 @@ final class ListingData
             }
         }
 
+        $removePhotoIds = [];
+        $remove = $input['remove_photos'] ?? [];
+        if (is_array($remove)) {
+            foreach ($remove as $id) {
+                if (is_scalar($id) && ctype_digit((string) $id)) {
+                    $removePhotoIds[] = (int) $id;
+                }
+            }
+        }
+
         return new self(
             $category,
             $floor,
@@ -107,6 +121,7 @@ final class ListingData
             $frontage,
             $description,
             $photoIds,
+            $removePhotoIds,
         );
     }
 

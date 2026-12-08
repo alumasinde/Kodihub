@@ -20,7 +20,8 @@ final class UploadRepository
 
     private const COLUMNS = 'u.id, u.public_id, u.user_id, u.session_hash, u.incoming_key, u.expires_at,
         u.storage_driver_id, u.status_id, u.result_key, u.thumb_key, u.width, u.height, u.bytes,
-        LOWER(LPAD(CONV(u.phash, 10, 16), 16, \'0\')) AS phash_hex, u.gps_lat, u.gps_lng, u.failed_reason';
+        LOWER(LPAD(CONV(u.phash, 10, 16), 16, \'0\')) AS phash_hex, u.gps_lat, u.gps_lng, u.failed_reason,
+        u.declared_bytes, u.declared_mime';
 
     /** @param PDO|Closure(): PDO $db */
     public function __construct(
@@ -29,13 +30,23 @@ final class UploadRepository
     ) {
     }
 
-    public function create(string $publicId, UploadOwner $owner, string $incomingKey, string $driver, DateTimeImmutable $expiresAt, DateTimeImmutable $now): Upload
-    {
+    public function create(
+        string $publicId,
+        UploadOwner $owner,
+        string $incomingKey,
+        string $driver,
+        DateTimeImmutable $expiresAt,
+        DateTimeImmutable $now,
+        ?int $declaredBytes = null,
+        ?string $declaredMime = null,
+    ): Upload {
         $this->db()->prepare(
             'INSERT INTO upload_sessions
-                (public_id, user_id, session_hash, incoming_key, storage_driver_id, status_id, expires_at, created_at)
-             VALUES (:public_id, :user_id, :session_hash, :incoming_key, :driver_id, :status_id, :expires_at, :created_at)'
+                (public_id, user_id, session_hash, incoming_key, storage_driver_id, declared_bytes, declared_mime, status_id, expires_at, created_at)
+             VALUES (:public_id, :user_id, :session_hash, :incoming_key, :driver_id, :declared_bytes, :declared_mime, :status_id, :expires_at, :created_at)'
         )->execute([
+            'declared_bytes' => $declaredBytes,
+            'declared_mime' => $declaredMime,
             'public_id' => $publicId,
             'user_id' => $owner->userId,
             'session_hash' => $owner->sessionHash,
@@ -234,6 +245,8 @@ final class UploadRepository
             $float($row['gps_lat']),
             $float($row['gps_lng']),
             $str($row['failed_reason']),
+            $int($row['declared_bytes']),
+            $str($row['declared_mime']),
         );
     }
 

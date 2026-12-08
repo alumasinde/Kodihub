@@ -92,3 +92,29 @@ document.addEventListener('htmx:responseError', (evt) => {
 document.addEventListener('htmx:sendError', () => {
     toast('No connection. Check your internet and try again.', 'err', 6000);
 });
+
+// "Send a new code in 42s": counts down on the code page, then unlocks the button.
+// The server enforces the same minute, so this is only so nobody taps into a 429.
+function armResend(root) {
+    root.querySelectorAll('[data-resend-in]').forEach((button) => {
+        if (button.dataset.armed) return;
+        button.dataset.armed = '1';
+        let left = parseInt(button.dataset.resendIn, 10) || 0;
+        const label = button.querySelector('[data-resend-label]');
+        if (left <= 0) return;
+        const timer = setInterval(() => {
+            left -= 1;
+            if (!button.isConnected) return clearInterval(timer);
+            if (left > 0) {
+                if (label) label.textContent = `Send a new code in ${left}s`;
+                return;
+            }
+            clearInterval(timer);
+            button.disabled = false;
+            if (label) label.textContent = 'Send a new code';
+        }, 1000);
+    });
+}
+
+document.addEventListener('htmx:load', (evt) => armResend(evt.detail?.elt ?? document));
+armResend(document);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin;
 
 use App\Shared\Lookups\LookupTable;
+use App\Shared\Support\Like;
 use App\Shared\Support\Time;
 use Closure;
 use DateTimeImmutable;
@@ -17,6 +18,9 @@ use PDOStatement;
  */
 final class AdminRepository
 {
+    /** Deep pages cost a full scan for nothing: nobody reads page 10,000. */
+    public const MAX_PAGE = 1000;
+
     /** @param PDO|Closure(): PDO $db */
     public function __construct(
         private PDO|Closure $db,
@@ -71,9 +75,7 @@ final class AdminRepository
         $q = $q === null ? null : trim($q);
         if ($q !== null && $q !== '') {
             $where[] = '(u.phone_e164 LIKE :q OR CONCAT(u.first_name, \' \', u.last_name) LIKE :q2 OR u.email LIKE :q3)';
-            $params['q'] = '%' . $q . '%';
-            $params['q2'] = '%' . $q . '%';
-            $params['q3'] = '%' . $q . '%';
+            $params['q'] = $params['q2'] = $params['q3'] = Like::contains($q);
         }
         if ($role !== null && $role !== '') {
             $where[] = 'EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
@@ -96,7 +98,7 @@ final class AdminRepository
         $count->execute($params);
         $total = (int) $count->fetchColumn();
 
-        $page = max(1, $page);
+        $page = max(1, min($page, self::MAX_PAGE));
         $stmt = $this->db()->prepare(
             'SELECT u.id, u.public_id, u.first_name, u.last_name, u.phone_e164, u.email,
                     u.trust_score, u.suspended_at, u.created_at,
